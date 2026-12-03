@@ -16,8 +16,8 @@ import com.webtoapp.core.i18n.Strings
 import com.webtoapp.ui.design.WtaAlertDialog
 import com.webtoapp.ui.design.WtaChip
 
-/** Page-zoom preset percentages offered in the overflow menu. Mirrors Chrome's stops. */
-val PAGE_ZOOM_PRESETS: List<Int> = listOf(50, 67, 75, 80, 90, 100, 110, 125, 150)
+/** Page-zoom preset percentages offered in the overflow menu. Includes additional intermediate zoom stops. */
+val PAGE_ZOOM_PRESETS: List<Int> = listOf(50, 67, 75, 80, 85, 90, 100, 110, 125, 150)
 
 /**
  * A dialog that lets the user pick a page-zoom preset. Selecting a value calls [onSelect]
