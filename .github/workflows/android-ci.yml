@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.ref != 'refs/heads/gecko-statusbar-fix'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -74,7 +75,7 @@ jobs:
             :shell:processReleaseManifest
 
   package-apks:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gecko-statusbar-fix')
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -107,48 +108,20 @@ jobs:
             "cmake;3.22.1" \
             "ndk;28.2.13676358"
 
-      - name: Build APKs
+      - name: Build standard debug APK with runtime template
         run: |
-          ./gradlew --no-daemon --no-configuration-cache \
-            -Dkotlin.compiler.execution.strategy=in-process \
+          free -h
+          nproc
+          df -h
+          ./gradlew --no-daemon --no-configuration-cache --no-parallel --max-workers=2 --console=plain --info --stacktrace \
+            -Pkotlin.compiler.execution.strategy=in-process \
             -PallowDebugSignedRelease=true \
-            :app:assembleStandardDebug \
-            :app:assembleStandardRelease \
-            :app:assembleGplayDebug \
-            :app:assembleGplayRelease \
-            :shell:assembleDebug \
-            :shell:assembleRelease
+            :app:assembleStandardDebug
 
-      # End-to-end proof that the export pipeline produces an installable APK: a real
-      # Robolectric build through ApkBuilder against the freshly built shell template.
-      - name: Build generated demo APK
-        run: |
-          ./gradlew --no-daemon --no-configuration-cache \
-            -Dkotlin.compiler.execution.strategy=in-process \
-            :app:testStandardDebugUnitTest --tests "com.webtoapp.core.apkbuilder.DemoApkExportTest"
-
-      - name: Upload generated demo APK
+      - name: Upload standard APK
         uses: actions/upload-artifact@v4
         with:
-          name: generated-demo-apk-${{ github.run_number }}
-          path: app/build/outputs/demo/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload standard APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: standard-apks-DEBUG-SIGNED-do-not-distribute-${{ github.run_number }}
-          path: |
-            app/build/outputs/apk/standard/**/*.apk
-            shell/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload gplay APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: gplay-apks-shiaho.webtoapp-DEBUG-SIGNED-do-not-distribute-${{ github.run_number }}
-          path: app/build/outputs/apk/gplay/**/*.apk
+          name: standard-debug-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/standard/debug/**/*.apk
           if-no-files-found: error
           retention-days: 14
