@@ -568,6 +568,17 @@ fun ShellScreen(
         }
     }
 
+    com.webtoapp.core.webview.GeckoRenderedEdgeColors(browserSurfaceRef, usesPageEdgeColor()) { colors ->
+        if (statusBarAutoColor != colors.top) {
+            statusBarAutoColor = colors.top
+            onStatusBarAutoColorChanged(colors.top)
+        }
+        if (pageBottomAutoColor != colors.bottom) {
+            pageBottomAutoColor = colors.bottom
+            onPageBottomColorChanged(colors.bottom)
+        }
+    }
+
     val pageScrollCallback = androidx.compose.runtime.rememberUpdatedState(onPageScroll)
     val handleWebViewCreated: (WebView) -> Unit = remember(onWebViewCreated, config) {
         { webView ->

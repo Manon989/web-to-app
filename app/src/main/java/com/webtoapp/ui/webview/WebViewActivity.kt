@@ -1913,6 +1913,17 @@ fun WebViewScreen(
         }
     }
 
+    com.webtoapp.core.webview.GeckoRenderedEdgeColors(browserSurfaceRef, usesPageEdgeColor(webApp ?: previewApp)) { colors ->
+        if (statusBarAutoColor != colors.top) {
+            statusBarAutoColor = colors.top
+            onStatusBarAutoColorChanged?.invoke(colors.top)
+        }
+        if (pageBottomAutoColor != colors.bottom) {
+            pageBottomAutoColor = colors.bottom
+            onPageBottomColorChanged?.invoke(colors.bottom)
+        }
+    }
+
     var sourceAppShellConfigs by remember { mutableStateOf<Map<Long, com.webtoapp.core.shell.ShellConfig>>(emptyMap()) }
     LaunchedEffect(webApp?.id, webApp?.multiWebConfig?.sites) {
         val app = webApp ?: return@LaunchedEffect
