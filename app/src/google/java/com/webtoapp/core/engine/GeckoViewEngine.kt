@@ -693,6 +693,9 @@ class GeckoViewEngine(
     private var backgroundMediaInjectedUrl: String? = null
 
     private var displayDetached = false
+    private var displayWanted = true
+    private var recoveryPending = false
+    private var lastRecoveryAt = -10000L
 
     private var bridgeScope: kotlinx.coroutines.CoroutineScope? = null
 
@@ -798,6 +801,9 @@ class GeckoViewEngine(
         view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         view.setSession(newSession)
         displayDetached = false
+        displayWanted = true
+        recoveryPending = false
+        lastRecoveryAt = -10000L
         geckoView = view
 
         val effectiveUserAgent = when (config.userAgentMode) {
@@ -883,9 +889,11 @@ class GeckoViewEngine(
             }
 
             override fun onCrash(session: GeckoSession) {
-                AppLogger.e(TAG, "GeckoView session crashed, attempting recovery...")
-                callback.onError(-1, "Engine crash — recovering...")
-                attemptCrashRecovery()
+                handleSessionLoss(session, "crashed")
+            }
+
+            override fun onKill(session: GeckoSession) {
+                handleSessionLoss(session, "killed by system")
             }
         }
     }
@@ -2005,14 +2013,50 @@ class GeckoViewEngine(
         }
     }
 
+    private fun handleSessionLoss(lost: GeckoSession, reason: String) {
+        if (session !== lost) return
+        AppLogger.w(TAG, "GeckoView session $reason")
+        recoveryPending = true
+        if (displayWanted) geckoView?.post {
+            if (session === lost && displayWanted && recoveryPending) resumeGeckoDisplay()
+        }
+    }
+
+    private fun resumeGeckoDisplay() {
+        val view = geckoView ?: return
+        if (!displayWanted || !view.isAttachedToWindow || !view.isShown || !view.hasWindowFocus()) return
+        val current = session
+        if (recoveryPending || current == null || !current.isOpen) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastRecoveryAt < 3000L) return
+            lastRecoveryAt = now
+            recoveryPending = false
+            attemptCrashRecovery()
+            return
+        }
+        try {
+            if (view.session !== current) {
+                if (view.session != null) view.releaseSession()
+                view.setSession(current)
+            }
+            current.setActive(true)
+            displayDetached = false
+            view.invalidate()
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Gecko display resume failed: ${e.message}")
+        }
+    }
+
     private fun attemptCrashRecovery() {
         val view = geckoView ?: return
         val cb = callback ?: return
-        val urlToRestore = currentUrl
+        val urlToRestore = pendingLoadUrl ?: currentUrl
 
         try {
-
+            if (view.session != null) view.releaseSession()
+            displayDetached = true
             session?.let { old ->
+                GeckoShareExtension.detach(old)
                 unbindNativeBridge(old)
                 try { old.close() } catch (_: Exception) { }
                 liveSessions.remove(old)
@@ -2045,8 +2089,12 @@ class GeckoViewEngine(
                 newSession.settings.userAgentOverride = it
             }
 
-            if (!displayDetached) {
+            if (displayWanted) {
                 view.setSession(newSession)
+                newSession.setActive(true)
+                displayDetached = false
+            } else {
+                newSession.setActive(false)
             }
 
             if (!urlToRestore.isNullOrBlank() && urlToRestore != "about:blank") {
@@ -2151,30 +2199,34 @@ class GeckoViewEngine(
 
     fun setDisplayVisible(visible: Boolean, collapseSurface: Boolean = false) {
         val view = geckoView ?: return
+        displayWanted = visible
         if (visible) {
-            if (view.visibility != View.VISIBLE) {
-                view.visibility = View.VISIBLE
+            if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+            // Android may recreate the surface after Activity.onResume.
+            // Bounded retries only in foreground; never reload a live session.
+            resumeGeckoDisplay()
+            for (delayMs in listOf(100L, 500L, 1500L)) {
+                view.postDelayed({
+                    if (geckoView === view && displayWanted) resumeGeckoDisplay()
+                }, delayMs)
             }
-            val s = session
-            if (s != null && displayDetached) {
-                try {
-                    view.setSession(s)
-                    s.setActive(true)
-                    displayDetached = false
-                } catch (e: Exception) {
-                    AppLogger.w(TAG, "setDisplayVisible(true) failed: ${e.message}")
-                }
-            }
-        } else {
+        } else if (collapseSurface) {
             try {
-                view.releaseSession()
+                if (view.session != null) view.releaseSession()
                 session?.setActive(false)
             } catch (e: Exception) {
-                AppLogger.w(TAG, "setDisplayVisible(false) failed: ${e.message}")
+                AppLogger.w(TAG, "Gecko display collapse failed: ${e.message}")
             }
             displayDetached = true
-            if (collapseSurface && view.visibility != View.GONE) {
-                view.visibility = View.GONE
+            if (view.visibility != View.GONE) view.visibility = View.GONE
+        } else {
+            // Normal backgrounding: keep the session attached. GeckoView manages
+            // destruction/recreation of its Android rendering surface.
+            // Do not detach a live session merely because the Activity pauses.
+            try {
+                session?.setActive(false)
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Gecko session pause failed: ${e.message}")
             }
         }
     }
@@ -2232,6 +2284,8 @@ class GeckoViewEngine(
     }
 
     override fun destroy() {
+        displayWanted = false
+        recoveryPending = false
         pluginSession?.destroy()
         pluginSession = null
         pluginPayloads = emptyList()
