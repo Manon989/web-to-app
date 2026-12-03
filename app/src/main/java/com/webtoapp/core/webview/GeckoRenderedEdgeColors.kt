@@ -10,6 +10,11 @@ import android.view.ViewGroup
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.rememberUpdatedState
 import com.webtoapp.core.engine.BrowserSurface
 import kotlinx.coroutines.delay
@@ -26,8 +31,19 @@ internal fun GeckoRenderedEdgeColors(
     onColors: (PageEdgeColors) -> Unit
 ) {
     val callback = rememberUpdatedState(onColors)
-    LaunchedEffect(surface, enabled) {
-        if (!enabled || surface == null || !surface.isGecko ||
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    val resumed = remember(lifecycle) {
+        mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            resumed.value = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(surface, enabled, resumed.value) {
+        if (!resumed.value || !enabled || surface == null || !surface.isGecko ||
             Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@LaunchedEffect
         var previous: PageEdgeColors? = null
         while (isActive) {
@@ -37,6 +53,7 @@ internal fun GeckoRenderedEdgeColors(
                 if (child != null) {
                     val top = sampleStrip(child, false)
                     val bottom = sampleStrip(child, true)
+                    if (!isActive || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
                     if (top != null || bottom != null) {
                         val colors = PageEdgeColors(
                             top ?: previous?.top,
