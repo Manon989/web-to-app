@@ -119,6 +119,47 @@ jobs:
               if (engine == EngineType.CEFRIUM) Text("实验性预览：暂不支持导出 APK")
           }
           WtaToggleRow(''')
+          # Keep engine management and build selection in sync with the runtime enum.
+          edit("ui/screens/BrowserKernelScreen.kt", "                if (EngineType.GECKOVIEW.supported) {", '''                if (EngineType.CEFRIUM.supported) {
+                              EngineCard(
+                                  name = EngineType.CEFRIUM.displayName,
+                                  description = "独立 Chromium · 已内置 · 仅预览，导出验证中",
+                                  icon = Icons.Outlined.WebAsset,
+                                  statusText = "预览",
+                                  statusColor = MaterialTheme.colorScheme.primary,
+                                  actions = {}
+                              )
+                          }
+                          if (EngineType.GECKOVIEW.supported) {''')
+          edit("ui/screens/BuildApkScreen.kt", '''            options = listOf(Strings.engineSystemWebView, Strings.engineGeckoView),
+                      selectedIndex = if (selectedEngine == "GECKOVIEW") 1 else 0,
+                      onSelect = { index ->
+                          if (index == 0) {
+                              onEngineSelected("SYSTEM_WEBVIEW")
+                          } else if (isGeckoDownloaded) {
+                              onEngineSelected("GECKOVIEW")
+                          }
+                      }''', '''            options = listOf(Strings.engineSystemWebView, "GeckoView", "Cefrium"),
+                      selectedIndex = when (selectedEngine) { "GECKOVIEW" -> 1; "CEFRIUM" -> 2; else -> 0 },
+                      onSelect = { index ->
+                          when (index) {
+                              0 -> onEngineSelected("SYSTEM_WEBVIEW")
+                              1 -> if (isGeckoDownloaded) onEngineSelected("GECKOVIEW")
+                              2 -> onEngineSelected("CEFRIUM")
+                          }
+                      }''')
+          edit("ui/screens/BuildApkScreen.kt", "        if (!isGeckoDownloaded) {\n            Text(\n                Strings.engineGeckoNotDownloaded,", '''        Text(
+                      "实验版：独立 APK / AAB 导出暂未开放；选择将保存到应用配置。",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.error
+                  )
+                  if (selectedEngine == "CEFRIUM") {
+                      Text("Cefrium · 内置 ARM64 独立 Chromium", style = MaterialTheme.typography.bodySmall)
+                  }
+                  if (!isGeckoDownloaded && selectedEngine == "GECKOVIEW") {
+                      Text(
+                          Strings.engineGeckoNotDownloaded,''')
+          edit("ui/screens/BuildApkScreen.kt", "        } else {\n            Text(\n                Strings.engineApkSizeWarning.replace", "        } else if (selectedEngine == \"GECKOVIEW\") {\n            Text(\n                Strings.engineApkSizeWarning.replace")
           edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '    ): BuildResult {\n        return BuildResult.Error("Three-engine preview build: APK export is not available. Use the stable build for export.")\n        @Suppress("UNREACHABLE_CODE")\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {')
           (root / "core/engine/CefriumEngine.kt").write_text(r'''package com.webtoapp.core.engine
           
@@ -226,6 +267,21 @@ jobs:
           anchor = "    buildTypes {\n"
           assert s.count(anchor) == 1
           p.write_text(s.replace(anchor, anchor + '        debug { applicationIdSuffix = ".threeengine" }\n', 1))
+          # Independent shell uses the same runtime Kotlin sources. Match the host
+          # dependency versions and process model, but do not enable export yet.
+          p = Path("shell/build.gradle.kts")
+          s = p.read_text()
+          replace('    id("com.android.application")', '    id("com.android.application")\n    id("com.cefrium") version "0.23.0"')
+          replace("minSdk = if (isFdroidBuild) 23 else 26", "minSdk = if (isFdroidBuild) 23 else 29")
+          replace('abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")', 'abiFilters += listOf("arm64-v8a")')
+          replace('    implementation("androidx.appcompat:appcompat:1.6.1")', '    implementation("androidx.appcompat:appcompat:1.7.0")\n    implementation("androidx.mediarouter:mediarouter:1.7.0")\n    implementation("androidx.browser:browser:1.8.0")\n    implementation("androidx.core:core:1.16.0")\n    implementation("com.cefrium:cefrium-sdk:0.23.0")')
+          replace('implementation("org.chromium.net:cronet-embedded:143.7445.0")', 'implementation("org.chromium.net:cronet-api:143.7445.0") { exclude(group = "org.chromium.net", module = "cronet-shared") }')
+          replace('            excludes += "**/libc++_shared.so"\n', '')
+          p.write_text(s)
+          p = Path("shell/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          replace('    <application\n', '    <application\n        android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"\n        tools:replace="android:zygotePreloadName"\n')
+          p.write_text(s)
           PY
       - name: Check main app dependency and manifest compatibility
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
@@ -237,7 +293,19 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:assembleStandardDebug --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-preview-33
+          name: three-engine-arm64-preview-34
           path: app/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Validate independent three-engine shell dependencies
+        run: gradle -PallowDebugSignedRelease=true :shell:checkReleaseAarMetadata :shell:processReleaseMainManifest :shell:checkReleaseDuplicateClasses --stacktrace --console=plain --max-workers=2
+      - name: Compile independent three-engine shell
+        run: gradle -PallowDebugSignedRelease=true :shell:compileReleaseKotlin --stacktrace --console=plain --max-workers=2
+      - name: Build experimental shell template
+        run: gradle -PallowDebugSignedRelease=true :shell:assembleRelease --stacktrace --console=plain --max-workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: three-engine-shell-template-34
+          path: shell/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
