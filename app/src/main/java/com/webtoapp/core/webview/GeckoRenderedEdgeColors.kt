@@ -22,6 +22,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+// All callers run on the UI thread. Weak keys avoid retaining an Activity.
+internal object GeckoRenderInteraction {
+    private val quietAfter = java.util.WeakHashMap<View, Long>()
+
+    fun note(view: View, quietMillis: Long = 600L) {
+        val root = view.rootView
+        val until = android.os.SystemClock.uptimeMillis() + quietMillis
+        quietAfter[root] = maxOf(quietAfter[root] ?: 0L, until)
+    }
+
+    fun isQuiet(view: View): Boolean =
+        android.os.SystemClock.uptimeMillis() >= (quietAfter[view.rootView] ?: 0L)
+}
+
 // Sample only the rendered Gecko surface, not the surrounding Android chrome.
 // No JavaScript injection, viewport changes, or page reloads are required.
 @Composable
@@ -48,12 +62,25 @@ internal fun GeckoRenderedEdgeColors(
         var previous: PageEdgeColors? = null
         while (isActive) {
             val view = surface.view
+            if (!GeckoRenderInteraction.isQuiet(view)) {
+                // Wait for touch/fling to finish without doing any GPU readback.
+                delay(120L)
+                continue
+            }
             if (view.isAttachedToWindow && view.isShown && view.hasWindowFocus()) {
                 val child = findSurface(view)
                 if (child != null) {
                     val top = sampleStrip(child, false)
+                    if (!GeckoRenderInteraction.isQuiet(view)) {
+                        delay(120L)
+                        continue
+                    }
                     val bottom = sampleStrip(child, true)
                     if (!isActive || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+                    if (!GeckoRenderInteraction.isQuiet(view)) {
+                        delay(120L)
+                        continue
+                    }
                     if (top != null || bottom != null) {
                         val colors = PageEdgeColors(
                             top ?: previous?.top,
