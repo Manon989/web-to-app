@@ -138,6 +138,14 @@ jobs:
               LaunchedEffect(Unit) {
                   cefriumInfo = withContext(Dispatchers.IO) { com.webtoapp.core.engine.CefriumRuntime.inspect(context) }
               }""")
+          edit("ui/screens/BrowserKernelScreen.kt", """                    isDefault = true,
+                              actions = {}""", """                    isDefault = true,
+                              actions = {
+                                  webViewInfo?.let { info ->
+                                      InfoRow("版本", info.version)
+                                      InfoRow("包名", info.packageName)
+                                  }
+                              }""")
           edit("ui/screens/BrowserKernelScreen.kt", "                if (EngineType.GECKOVIEW.supported) {", '''                if (EngineType.CEFRIUM.supported) {
                               EngineCard(
                                   name = EngineType.CEFRIUM.displayName,
@@ -196,6 +204,9 @@ jobs:
           edit("ui/screens/BuildApkScreen.kt", "        } else {\n            Text(\n                Strings.engineApkSizeWarning.replace", "        } else if (selectedEngine == \"GECKOVIEW\") {\n            Text(\n                Strings.engineApkSizeWarning.replace")
           edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '''    ): BuildResult {
                   val export = webApp.apkExportConfig
+                  if (export?.engineType == "CEFRIUM" && !com.webtoapp.core.engine.CefriumRuntime.inspect(context).available) {
+                      return BuildResult.Error("Cefrium runtime is missing or incompatible. Check Browser Kernel settings.")
+                  }
                   if (webApp.appType.requiresProcessExec || (export?.targetSdk ?: 35) < 29 ||
                       (export?.minSdk ?: 29) < 29) {
                       return BuildResult.Error("Three-engine template requires Android 10 (API 29) or later.")
@@ -680,6 +691,22 @@ jobs:
           with zipfile.ZipFile(host[0]) as apk:
               assert required <= set(apk.namelist()), "Host missing Cefrium native runtime"
               print("Shell ARM64 libraries:", libs)
+          # The exact official AAR resolved by Gradle must match the installed
+          # SDK binary used by the in-app download verification.
+          import os
+          gradle = Path(os.environ.get("GRADLE_USER_HOME", str(Path.home() / ".gradle")))
+          aars = list((gradle / "caches/modules-2/files-2.1/com.cefrium/cefrium-native-codecs-arm64-v8a/0.23.0").glob("*/*.aar"))
+          assert aars, "Official ARM64 native module AAR missing from Gradle cache"
+          def digest_entry(path, entry):
+              with zipfile.ZipFile(path) as z, z.open(entry) as src:
+                  h = hashlib.sha256()
+                  for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                      h.update(chunk)
+                  return h.hexdigest()
+          expected = digest_entry(aars[0], "jni/arm64-v8a/libcef.so")
+          assert expected == digest_entry(host[0], "lib/arm64-v8a/libcef.so"), "Official download and host libcef differ"
+          assert expected == digest_entry(shell, "lib/arm64-v8a/libcef.so"), "Official download and shell libcef differ"
+          print("Official downloadable Cefrium runtime SHA256:", expected)
           print("Embedded three-engine shell SHA256:", actual)
           PY
       - uses: actions/upload-artifact@v4
