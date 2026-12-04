@@ -112,26 +112,6 @@ jobs:
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(true)\n        (engine as? CefriumEngine)?.resume()")
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)\n        (engine as? CefriumEngine)?.pause()")
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)\n        (engine as? CefriumEngine)?.pause()")
-          edit("ui/screens/AudioMixingSettingRow.kt", "    val context = LocalContext.current", """    val context = LocalContext.current
-              var cefriumAvailable by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-              androidx.compose.runtime.LaunchedEffect(context) {
-                  cefriumAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                      com.webtoapp.core.engine.CefriumRuntime.inspect(context).available
-                  }
-              }""")
-          edit("ui/screens/AudioMixingSettingRow.kt", "    WtaToggleRow(", '''    Column(verticalArrangement = Arrangement.spacedBy(WtaSpacing.ContentGap)) {
-              Text("浏览器内核 · 当前：${engine.displayName}")
-              EngineType.entries.filter { it.supported }.forEach { candidate ->
-                  TextButton(enabled = !echEnabled || candidate == EngineType.GECKOVIEW, onClick = {
-                      if ((candidate == EngineType.GECKOVIEW && geckoAvailable != true) ||\n                          (candidate == EngineType.CEFRIUM && !cefriumAvailable)) onOpenBrowserKernel()
-                      else onEngineSelected(candidate)
-                  }) {
-                      Text((if (engine == candidate) "✓ " else "") + candidate.displayName)
-                  }
-              }
-              if (engine == EngineType.CEFRIUM) Text("ARM64 独立 Chromium · APK 导出测试")
-          }
-          WtaToggleRow(''')
           # Keep engine management and build selection in sync with the runtime enum.
           edit("ui/screens/BrowserKernelScreen.kt", "    val engineManager = remember { EngineManager.getInstance(context) }", """    val engineManager = remember { EngineManager.getInstance(context) }
               var cefriumInfo by remember { mutableStateOf<com.webtoapp.core.engine.CefriumRuntime.Info?>(null) }
@@ -463,12 +443,19 @@ jobs:
           internal fun CefriumDiagnostics(info: CefriumRuntime.Info?) {
               var open by remember { mutableStateOf(false) }
               var result by remember { mutableStateOf("尚未运行网页测试") }
+              var showDetails by remember { mutableStateOf(false) }
               val context = LocalContext.current
               if (info != null) {
                   Text("架构：ARM64 · 核心库：%.1f MB".format(info.bytes / 1048576.0), style = MaterialTheme.typography.bodySmall)
                   Text(if (info.available) "核心文件完整（非运行证明）" else info.detail, style = MaterialTheme.typography.bodySmall)
                   Text(result, style = MaterialTheme.typography.bodySmall)
                   TextButton(enabled = info.available, onClick = { result = "正在初始化内核…"; open = true }) { Text("实际运行检测") }
+                  TextButton(onClick = { showDetails = true }) { Text("SDK 官方诊断信息") }
+              }
+              if (showDetails) {
+                  AlertDialog(onDismissRequest = { showDetails = false }, title = { Text("Cefrium SDK 诊断") },
+                      text = { Text(runCatching { com.cefrium.Cefrium.diagnostics(context) }.getOrElse { it.toString() }, modifier = Modifier.heightIn(max = 360.dp).then(Modifier)) },
+                      confirmButton = { TextButton(onClick = { showDetails = false }) { Text("关闭") } })
               }
               if (open) {
                   val engine = remember { CefriumEngine() }
@@ -569,6 +556,7 @@ jobs:
                   browser = b
                   try {
                       b.setJavaScriptEnabled(config.javaScriptEnabled)
+                      b.setMediaPlaybackRequiresUserGesture(!config.mediaAutoplayEnabled)
                       b.setPinchToZoomEnabled(config.zoomEnabled)
                       b.setZoomLevel(ln(config.pageZoomPercent.coerceIn(25, 300) / 100.0) / ln(1.2))
                       b.setNavigationClient(object : CefriumNavigationClient {
@@ -652,6 +640,8 @@ jobs:
           replace('    <application\n', '    <application\n        android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"\n        tools:replace="android:zygotePreloadName"\n')
           p.write_text(s)
           PY
+      - name: Ensure unrelated audio mixing code remains unchanged
+        run: git diff --exit-code -- app/src/main/java/com/webtoapp/ui/screens/AudioMixingSettingRow.kt
       - name: Check main app dependency and manifest compatibility
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
       - name: Compile main app Kotlin
@@ -666,7 +656,7 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true :shell:assembleRelease --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-shell-template-37
+          name: three-engine-shell-template-38
           path: shell/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -711,7 +701,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-export-test-37
+          name: three-engine-arm64-export-test-38
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
