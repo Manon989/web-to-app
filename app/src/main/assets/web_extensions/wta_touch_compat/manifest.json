@@ -1,0 +1,29 @@
+{
+  "manifest_version": 2,
+  "name": "WTA Gecko Touch Compatibility",
+  "version": "1.0",
+  "description": "Early, frame-aware touch compatibility for local web app controls.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "wta-touch-compat@webtoapp"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*",
+        "file:///*"
+      ],
+      "css": [
+        "touch.css"
+      ],
+      "js": [
+        "touch.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ]
+}

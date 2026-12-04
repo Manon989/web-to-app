@@ -669,6 +669,7 @@ class GeckoViewEngine(
 
     private var nativeBridgeReady = false
     private var tappedLinksReady = true
+    private var touchCompatibilityReady = true
     private var pendingLoadUrl: String? = null
     private var pluginsEnabled = false
     private var pluginPayloads: List<com.webtoapp.core.plugin.PluginSession.Resolved> = emptyList()
@@ -1902,51 +1903,6 @@ class GeckoViewEngine(
         evaluateJavascript(com.webtoapp.core.webview.BackgroundMediaScript.INSTALL, null)
     }
 
-    // Keep native Gecko/APZ gesture handling intact. Only identify real controls
-    // and pointer-cursor widgets; ordinary message text remains selectable.
-    private fun geckoTouchCompatibilityScript(): String = """
-        (function () {
-            var id = 'wta-gecko-touch-compat-v1';
-            if (document.getElementById(id)) return;
-            var root = document.head || document.documentElement;
-            if (!root) return;
-            var controls = 'button, a[href], summary, label, input[type="button"], input[type="submit"], input[type="reset"], [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="switch"], [role="checkbox"], [onclick], [style*="cursor:pointer"], [style*="cursor: pointer"], [data-wta-gecko-pointer]';
-            var editable = 'textarea, select, input:not([type="button"]):not([type="submit"]):not([type="reset"]), [contenteditable]:not([contenteditable="false"]), [contenteditable]:not([contenteditable="false"]) *';
-            var style = document.createElement('style');
-            style.id = id;
-            style.textContent =
-                ':where(' + controls + '):not(:where(' + editable + ')) {' +
-                'user-select:none !important; -moz-user-select:none !important; touch-action:manipulation;' +
-                '}' +
-                ':where(' + controls + ') :where(' + editable + ') {' +
-                'user-select:text !important; -moz-user-select:text !important; touch-action:auto;' +
-                '}';
-            root.appendChild(style);
-            // Delegated handlers in regex HTML often have no role or onclick
-            // attribute. Discover cursor:pointer widgets on demand, without
-            // preventing default actions or synthesizing a second click.
-            document.addEventListener('pointerdown', function (event) {
-                if (event.pointerType !== 'touch') return;
-                var target = event.target;
-                if (!target || target.nodeType !== 1) return;
-                if (target.isContentEditable || target.closest(editable)) return;
-                if (target.closest(controls)) return;
-                if (getComputedStyle(target).cursor !== 'pointer') return;
-                // Mark only the pointer-cursor widget, not its message container.
-                var widget = target;
-                for (var i = 0; i < 5; i++) {
-                    var parent = widget.parentElement;
-                    if (!parent || parent === document.body || parent === document.documentElement ||
-                        parent.matches(editable) || getComputedStyle(parent).cursor !== 'pointer') break;
-                    widget = parent;
-                }
-                if (widget !== document.body && widget !== document.documentElement) {
-                    widget.setAttribute('data-wta-gecko-pointer', '');
-                }
-            }, {capture:true, passive:true});
-        })();
-    """.trimIndent()
-
     private fun injectPageZoomIfNeeded(url: String?) {
         val cfg = lastConfig ?: return
         if (!cfg.javaScriptEnabled) return
@@ -1954,7 +1910,7 @@ class GeckoViewEngine(
         if (pageZoomInjectedUrl == url) return
         pageZoomInjectedUrl = url
         val zoomScript = com.webtoapp.core.webview.pageZoomDocumentScript(cfg.pageZoomPercent)
-        evaluateJavascript(listOfNotNull(geckoTouchCompatibilityScript(), zoomScript).joinToString("\n;\n"), null)
+        if (zoomScript != null) evaluateJavascript(zoomScript, null)
     }
 
     private fun setupProgressDelegate(session: GeckoSession, callback: BrowserEngineCallback) {
@@ -2175,7 +2131,7 @@ class GeckoViewEngine(
     }
 
     override fun loadUrl(url: String) {
-        if (!nativeBridgeReady || !tappedLinksReady) {
+        if (!nativeBridgeReady || !tappedLinksReady || !touchCompatibilityReady) {
             pendingLoadUrl = url
             return
         }
@@ -2187,6 +2143,27 @@ class GeckoViewEngine(
         nativeBridgeReady = nativeBridge == null
         val config = lastConfig
         tappedLinksReady = config?.openTappedLinksInBrowser != true
+        touchCompatibilityReady = config?.javaScriptEnabled != true
+        if (!touchCompatibilityReady) {
+            fun touchReady() {
+                if (session !== target) return
+                touchCompatibilityReady = true
+                loadPendingUrl(target)
+            }
+            runtime.webExtensionController.ensureBuiltIn(
+                "resource://android/assets/web_extensions/wta_touch_compat/",
+                "wta-touch-compat@webtoapp"
+            ).accept(
+                { extension ->
+                    AppLogger.i(TAG, "Gecko touch compatibility extension installed: ${extension != null}")
+                    touchReady()
+                },
+                { error ->
+                    AppLogger.w(TAG, "Unable to initialize Gecko touch compatibility: ${error?.message}")
+                    touchReady()
+                }
+            )
+        }
         nativeBridge?.let {
             bindNativeBridge(target, it)
             whenNativeBridgeReady(target) {
@@ -2214,7 +2191,7 @@ class GeckoViewEngine(
     }
 
     private fun loadPendingUrl(target: GeckoSession) {
-        if (!nativeBridgeReady || !tappedLinksReady) return
+        if (!nativeBridgeReady || !tappedLinksReady || !touchCompatibilityReady) return
         val url = pendingLoadUrl
         pendingLoadUrl = null
         if (!url.isNullOrEmpty()) target.loadUri(url)
