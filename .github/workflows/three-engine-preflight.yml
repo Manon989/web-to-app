@@ -1,0 +1,60 @@
+name: Three engine integration preflight
+on:
+  push:
+    branches: [three-engine-integration]
+    paths: ['.github/workflows/three-engine-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+      - name: Verify SDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Missing Android SDK}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -f "$SDK_ROOT/platforms/android-37.2/android.jar" ]]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.2"
+          fi
+          test -f "$SDK_ROOT/platforms/android-37.2/android.jar"
+      - name: Apply experimental Cefrium dependencies to main application
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("settings.gradle.kts")
+          s = p.read_text()
+          assert s.count("    repositories {") == 2
+          s = s.replace("    repositories {", '    repositories {\n        maven("https://maven.cefrium.com") { content { includeGroup("com.cefrium") } }')
+          p.write_text(s)
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+          def replace(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          replace('    id("com.android.application")', '    id("com.android.application")\n    id("com.cefrium") version "0.23.0"')
+          replace("minSdk = if (isFdroidBuild) 24 else 26", "minSdk = if (isFdroidBuild) 24 else 29")
+          replace('abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")', 'abiFilters += listOf("arm64-v8a")')
+          replace('    implementation("androidx.appcompat:appcompat:1.6.1")', '    implementation("androidx.appcompat:appcompat:1.7.0")\n    implementation("androidx.mediarouter:mediarouter:1.7.0")\n    implementation("androidx.browser:browser:1.8.0")\n    implementation("androidx.core:core:1.16.0")\n    implementation("com.cefrium:cefrium-sdk:0.23.0")')
+          p.write_text(s)
+          p = Path("gradle.properties")
+          s = p.read_text()
+          s = "\n".join(line for line in s.splitlines() if not line.startswith("org.gradle.jvmargs="))
+          p.write_text(s + "\norg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8\n")
+          PY
+      - name: Check main app dependency and manifest compatibility
+        run: gradle :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
