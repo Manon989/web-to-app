@@ -44,7 +44,7 @@ android {
 
     defaultConfig {
         applicationId = "com.webtoapp"
-        minSdk = 23
+        minSdk = if (isFdroidBuild) 23 else 26
 
         targetSdk = 35
         versionCode = 92

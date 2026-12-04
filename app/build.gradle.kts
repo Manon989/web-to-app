@@ -80,7 +80,7 @@ android {
     defaultConfig {
         applicationId = "com.webtoapp"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        minSdk = 24
+        minSdk = if (isFdroidBuild) 24 else 26
 
         targetSdk = 36
         versionCode = 92
