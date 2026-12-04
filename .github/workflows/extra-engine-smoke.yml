@@ -21,7 +21,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK without legacy tools package
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is missing}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" "platform-tools" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.7.1'
@@ -29,7 +41,6 @@ jobs:
         env:
           ENGINE: ${{ matrix.engine }}
         run: |
-          sdkmanager "platforms;android-37"
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -59,6 +70,7 @@ jobs:
                   versionName = "0.1-smoke"
                   ndk {{ abiFilters += "arm64-v8a" }}
               }}
+              packaging {{ jniLibs {{ useLegacyPackaging = true }} }}
           }}
           dependencies {{
               implementation("{dependency}")
@@ -100,8 +112,12 @@ jobs:
                   LinearLayout content = new LinearLayout(this);
                   content.setOrientation(LinearLayout.VERTICAL);
                   content.setOnApplyWindowInsetsListener((v, insets) -> {{
-                      android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
-                      v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                      if (android.os.Build.VERSION.SDK_INT >= 30) {{
+                          android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                          v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                      }} else {{
+                          v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                      }}
                       return insets;
                   }});
                   LinearLayout toolbar = new LinearLayout(this);
