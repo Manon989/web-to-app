@@ -160,14 +160,14 @@ jobs:
                       Text(
                           Strings.engineGeckoNotDownloaded,''')
           edit("ui/screens/BuildApkScreen.kt", "        } else {\n            Text(\n                Strings.engineApkSizeWarning.replace", "        } else if (selectedEngine == \"GECKOVIEW\") {\n            Text(\n                Strings.engineApkSizeWarning.replace")
-          edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '''    ): BuildResult {
+          edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '''    ): BuildResult {
                   val export = webApp.apkExportConfig
                   if (webApp.appType.requiresProcessExec || (export?.targetSdk ?: 35) < 29 ||
-                      (export?.minSdk != null && export.minSdk!! < 29)) {
+                      (export?.minSdk ?: 29) < 29) {
                       return BuildResult.Error("Three-engine template requires Android 10 (API 29) or later.")
                   }
                   val abis = export?.architecture?.abiFilters.orEmpty()
-                  if (abis.isNotEmpty() && abis != listOf("arm64-v8a")) {
+                  if (export?.architecture?.name != null && export?.architecture?.name != "UNIVERSAL" && abis != listOf("arm64-v8a")) {
                       return BuildResult.Error("Three-engine export requires ARM64 or Universal architecture.")
                   }
                   if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {''')
@@ -176,7 +176,7 @@ jobs:
           edit("core/apkbuilder/ApkBuilder.kt", "perfConfig != null && perfConfig.removeUnusedResources &&", 'config.engineType != "CEFRIUM" && perfConfig != null && perfConfig.removeUnusedResources &&')
           edit("core/apkbuilder/ApkBuilder.kt", 'perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {', 'config.engineType != "CEFRIUM" && perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {')
           edit("core/apkbuilder/ApkBuilder.kt", "minSdkOverride = sdk.minSdkRewrite,", "minSdkOverride = (sdk.minSdkRewrite ?: 29).coerceAtLeast(29),")
-          edit("core/apkbuilder/ApkBuilder.kt", "            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false", "            return false\\n            @Suppress(\\\"UNREACHABLE_CODE\\\")\\n            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false")
+          edit("core/apkbuilder/ApkBuilder.kt", "            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false", "            return false\n            @Suppress(\"UNREACHABLE_CODE\")\n            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false")
           (root / "core/engine/CefriumEngine.kt").write_text(r'''package com.webtoapp.core.engine
           
           import android.app.Activity
