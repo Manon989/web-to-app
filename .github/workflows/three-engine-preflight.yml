@@ -91,17 +91,11 @@ jobs:
           edit("core/webview/CronetForwarder.kt", "        val existing = engineRef\n", "        return null\n        @Suppress(\"UNREACHABLE_CODE\")\n        val existing = engineRef\n")
           edit("core/engine/EngineType.kt", "requiresDownload = true\n    );", 'requiresDownload = true\n    ),\n\n    CEFRIUM("Cefrium (Chromium)", 140, false);')
           edit("core/engine/EngineType.kt", "GECKOVIEW -> Strings.engineGeckoviewDesc", 'GECKOVIEW -> Strings.engineGeckoviewDesc\n            CEFRIUM -> "独立 Chromium 内核（导出测试版）"')
-          edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> { check(CefriumRuntime.inspect(context).available) { \"Cefrium runtime missing or incompatible\" }; CefriumEngine() }")
-          edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW -> true\n            EngineType.CEFRIUM -> CefriumRuntime.inspect(context).available")
+          edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> CefriumEngine()")
+          edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW, EngineType.CEFRIUM -> true")
           edit("core/engine/EngineManager.kt", "return fileManager.deleteEngineFiles(type)", "return type.requiresDownload && fileManager.deleteEngineFiles(type)")
-          edit("core/engine/EngineManager.kt", "        return when {\n            !type.requiresDownload -> EngineStatus.READY", "        return when {\n            type == EngineType.CEFRIUM && !isEngineAvailable(type) -> EngineStatus.NOT_DOWNLOADED\n            !type.requiresDownload -> EngineStatus.READY")
-          edit("core/engine/EngineViewFactory.kt", "        if (config.dnsConfig.echEffective) {", """        if (type == EngineType.CEFRIUM) {
-                      check(!config.dnsConfig.echEffective) { "Cefrium does not support the configured ECH mode" }
-                      check(CefriumRuntime.inspect(context).available) { "Cefrium runtime missing or incompatible" }
-                  }
-                  if (config.dnsConfig.echEffective) {""")
           edit("core/engine/EngineViewFactory.kt", "        val webView = com.webtoapp.core.webview.WtaWebView(context).apply {", '''        if (engineType == EngineType.CEFRIUM) {
-              val engine = EngineManager.getInstance(context).createEngine(EngineType.CEFRIUM, adBlocker())
+              val engine = CefriumEngine()
               val view = engine.createView(context, config, callbacks.toBrowserEngineCallback())
               view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
               return BrowserSurface.fromEngine(engine, view)
@@ -113,46 +107,17 @@ jobs:
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)\n        (engine as? CefriumEngine)?.pause()")
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)\n        (engine as? CefriumEngine)?.pause()")
           # Keep engine management and build selection in sync with the runtime enum.
-          edit("ui/screens/BrowserKernelScreen.kt", "    val engineManager = remember { EngineManager.getInstance(context) }", """    val engineManager = remember { EngineManager.getInstance(context) }
-              var cefriumInfo by remember { mutableStateOf<com.webtoapp.core.engine.CefriumRuntime.Info?>(null) }
-              LaunchedEffect(Unit) {
-                  cefriumInfo = withContext(Dispatchers.IO) { com.webtoapp.core.engine.CefriumRuntime.inspect(context) }
-              }""")
-          edit("ui/screens/BrowserKernelScreen.kt", """                    isDefault = true,
-                              actions = {}""", """                    isDefault = true,
-                              actions = {
-                                  webViewInfo?.let { info ->
-                                      InfoRow("版本", info.version)
-                                      InfoRow("包名", info.packageName)
-                                  }
-                              }""")
           edit("ui/screens/BrowserKernelScreen.kt", "                if (EngineType.GECKOVIEW.supported) {", '''                if (EngineType.CEFRIUM.supported) {
                               EngineCard(
                                   name = EngineType.CEFRIUM.displayName,
-                                  description = "独立 Chromium · 内核检测",
+                                  description = "独立 Chromium · 已内置 · APK 导出测试",
                                   icon = Icons.Outlined.WebAsset,
-                                  statusText = if (cefriumInfo?.available == true) "已检出" else if (cefriumInfo == null) "检测中" else "不可用",
-                                  statusColor = if (cefriumInfo?.available == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                  actions = { CefriumDownloadRow(cefriumInfo?.available == true); CefriumDiagnostics(cefriumInfo) }
+                                  statusText = "测试",
+                                  statusColor = MaterialTheme.colorScheme.primary,
+                                  actions = {}
                               )
                           }
                           if (EngineType.GECKOVIEW.supported) {''')
-          edit("ui/screens/BuildApkScreen.kt", """fun EngineSelectionCard(
-              selectedEngine: String,
-              isGeckoDownloaded: Boolean,
-              onEngineSelected: (String) -> Unit
-          ) {""", """fun EngineSelectionCard(
-              selectedEngine: String,
-              isGeckoDownloaded: Boolean,
-              onEngineSelected: (String) -> Unit
-          ) {
-              val cefContext = androidx.compose.ui.platform.LocalContext.current
-              var cefAvailable by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-              androidx.compose.runtime.LaunchedEffect(cefContext) {
-                  cefAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                      com.webtoapp.core.engine.CefriumRuntime.inspect(cefContext).available
-                  }
-              }""")
           edit("ui/screens/BuildApkScreen.kt", '''            options = listOf(Strings.engineSystemWebView, Strings.engineGeckoView),
                       selectedIndex = if (selectedEngine == "GECKOVIEW") 1 else 0,
                       onSelect = { index ->
@@ -167,7 +132,7 @@ jobs:
                           when (index) {
                               0 -> onEngineSelected("SYSTEM_WEBVIEW")
                               1 -> if (isGeckoDownloaded) onEngineSelected("GECKOVIEW")
-                              2 -> if (cefAvailable) onEngineSelected("CEFRIUM")
+                              2 -> onEngineSelected("CEFRIUM")
                           }
                       }''')
           edit("ui/screens/BuildApkScreen.kt", "        if (!isGeckoDownloaded) {\n            Text(\n                Strings.engineGeckoNotDownloaded,", '''        Text(
@@ -176,7 +141,7 @@ jobs:
                       color = MaterialTheme.colorScheme.error
                   )
                   if (selectedEngine == "CEFRIUM") {
-                      Text(if (cefAvailable) "Cefrium · ARM64 核心库已检出" else "Cefrium · 核心库缺失或检测中", style = MaterialTheme.typography.bodySmall)
+                      Text("Cefrium · 内置 ARM64 独立 Chromium", style = MaterialTheme.typography.bodySmall)
                   }
                   if (!isGeckoDownloaded && selectedEngine == "GECKOVIEW") {
                       Text(
@@ -184,9 +149,6 @@ jobs:
           edit("ui/screens/BuildApkScreen.kt", "        } else {\n            Text(\n                Strings.engineApkSizeWarning.replace", "        } else if (selectedEngine == \"GECKOVIEW\") {\n            Text(\n                Strings.engineApkSizeWarning.replace")
           edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '''    ): BuildResult {
                   val export = webApp.apkExportConfig
-                  if (export?.engineType == "CEFRIUM" && !com.webtoapp.core.engine.CefriumRuntime.inspect(context).available) {
-                      return BuildResult.Error("Cefrium runtime is missing or incompatible. Check Browser Kernel settings.")
-                  }
                   if (webApp.appType.requiresProcessExec || (export?.targetSdk ?: 35) < 29 ||
                       (export?.minSdk ?: 29) < 29) {
                       return BuildResult.Error("Three-engine template requires Android 10 (API 29) or later.")
@@ -196,327 +158,12 @@ jobs:
                       return BuildResult.Error("Three-engine export requires ARM64 or Universal architecture.")
                   }
                   if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {''')
-          edit("core/apkbuilder/ApkBuilder.kt", "        if (strippedNativeLibSize > 0) {", """        if (config.engineType == "CEFRIUM") {
-                      ZipFile(outputApk).use { apk ->
-                          val missing = com.webtoapp.core.engine.CefriumRuntime.required.filter { name ->
-                              (apk.getEntry("lib/arm64-v8a/$name")?.size ?: 0L) <= 0L
-                          }
-                          check(missing.isEmpty()) { "Exported Cefrium APK missing native runtime: $missing" }
-                      }
-                  }
-                  if (strippedNativeLibSize > 0) {""")
-          edit("core/apkbuilder/ApkBuilder.kt", "        val geckoEngineFiles = if (mode == ModifyApkMode.FULL", """        val downloadedCefrium = if (config.engineType == "CEFRIUM") com.webtoapp.core.engine.CefriumDownload.verifiedFile(context) else null
-                  val geckoEngineFiles = if (mode == ModifyApkMode.FULL""")
-          edit("core/apkbuilder/ApkBuilder.kt", "                        entry.name.startsWith(\"lib/\") -> {", """                        entry.name == "lib/arm64-v8a/libcef.so" && downloadedCefrium != null -> {
-                              if (entry.method == ZipEntry.STORED) writeEntryStoredStreaming(zipOut, entry.name, downloadedCefrium)
-                              else ZipUtils.writeEntryDeflatedStreaming(zipOut, entry.name, downloadedCefrium)
-                              logger.log("Using SHA-256-verified downloaded Cefrium runtime")
-                          }
-                          entry.name.startsWith("lib/") -> {""")
           edit("core/apkbuilder/ApkBuilder.kt", "!requiredNativeLib(libName, config.appType) -> {", 'config.engineType != "CEFRIUM" && !requiredNativeLib(libName, config.appType) -> {')
           edit("core/apkbuilder/ApkBuilder.kt", "                        editorOnlyAsset(", '                        config.engineType != "CEFRIUM" && editorOnlyAsset(')
           edit("core/apkbuilder/ApkBuilder.kt", "perfConfig != null && perfConfig.removeUnusedResources &&", 'config.engineType != "CEFRIUM" && perfConfig != null && perfConfig.removeUnusedResources &&')
           edit("core/apkbuilder/ApkBuilder.kt", 'perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {', 'config.engineType != "CEFRIUM" && perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {')
           edit("core/apkbuilder/ApkBuilder.kt", "minSdkOverride = sdk.minSdkRewrite,", "minSdkOverride = (sdk.minSdkRewrite ?: 29).coerceAtLeast(29),")
           edit("core/apkbuilder/ApkBuilder.kt", "            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false", "            return false\n            @Suppress(\"UNREACHABLE_CODE\")\n            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false")
-          (root / "core/engine/CefriumDownload.kt").write_text(r'''package com.webtoapp.core.engine
-          
-          import android.content.Context
-          import com.webtoapp.core.network.NetworkModule
-          import kotlinx.coroutines.Dispatchers
-          import kotlinx.coroutines.ensureActive
-          import kotlinx.coroutines.withContext
-          import kotlinx.coroutines.sync.Mutex
-          import kotlinx.coroutines.sync.withLock
-          import okhttp3.Request
-          import java.io.File
-          import java.io.InputStream
-          import java.security.MessageDigest
-          import java.util.zip.ZipFile
-          
-          internal object CefriumDownload {
-              private const val artifact = "cefrium-native-codecs-arm64-v8a"
-              const val version = "0.23.0"
-              private val url = "https://maven.cefrium.com/com/cefrium/$artifact/$version/$artifact-$version.aar"
-              private const val entryPath = "lib/arm64-v8a/libcef.so"
-              private val lock = Mutex()
-              private fun file(context: Context) = File(context.filesDir, "cefrium_export/$version/libcef.so")
-              private fun digest(input: InputStream): ByteArray = input.use {
-                  val md = MessageDigest.getInstance("SHA-256")
-                  val buffer = ByteArray(65536)
-                  while (true) {
-                      val n = it.read(buffer)
-                      if (n < 0) break
-                      md.update(buffer, 0, n)
-                  }
-                  md.digest()
-              }
-              private fun installedDigest(context: Context): ByteArray? {
-                  val app = context.applicationInfo
-                  for (path in listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()) {
-                      ZipFile(path).use { zip ->
-                          val entry = zip.getEntry(entryPath)
-                          if (entry != null && entry.size > 0) return digest(zip.getInputStream(entry))
-                      }
-                  }
-                  return null
-              }
-              fun verifiedFile(context: Context): File? = runCatching {
-                  val f = file(context)
-                  if (!f.isFile || f.length() <= 0) return@runCatching null
-                  val expected = installedDigest(context) ?: return@runCatching null
-                  f.takeIf { digest(it.inputStream()).contentEquals(expected) }
-              }.getOrNull()
-              suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
-                  lock.withLock { file(context).delete() }
-              }
-              suspend fun download(context: Context, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-                  lock.withLock {
-                      verifiedFile(context)?.let { return@withLock it }
-                      val expected = installedDigest(context) ?: error("Installed SDK native library missing")
-                      val target = file(context)
-                      check(target.parentFile?.mkdirs() == true || target.parentFile?.isDirectory == true)
-                      val aar = File(target.parentFile, "download.aar.part")
-                      val so = File(target.parentFile, "libcef.so.part")
-                      try {
-                          val request = Request.Builder().url(url).build()
-                          NetworkModule.downloadClient.newCall(request).execute().use { response ->
-                              check(response.isSuccessful) { "HTTP " + response.code }
-                              val body = checkNotNull(response.body)
-                              val total = body.contentLength()
-                              body.byteStream().use { input ->
-                                  aar.outputStream().use { out ->
-                                      val buf = ByteArray(65536)
-                                      var downloaded = 0L
-                                      var last = 0L
-                                      while (true) {
-                                          coroutineContext.ensureActive()
-                                          val n = input.read(buf)
-                                          if (n < 0) break
-                                          downloaded += n
-                                          check(downloaded <= 512L * 1024 * 1024) { "Download exceeds size limit" }
-                                          out.write(buf, 0, n)
-                                          if (downloaded - last >= 1024 * 1024) {
-                                              progress(if (total > 0) (downloaded.toFloat() / total * 0.85f).coerceIn(0f, 0.85f) else 0f)
-                                              last = downloaded
-                                          }
-                                      }
-                                      check(total <= 0 || downloaded == total) { "Incomplete download" }
-                                  }
-                              }
-                          }
-                          progress(0.9f)
-                          ZipFile(aar).use { zip ->
-                              val entry = checkNotNull(zip.getEntry("jni/arm64-v8a/libcef.so")) { "Official AAR lacks ARM64 libcef.so" }
-                              check(entry.size in 1L..(512L * 1024 * 1024))
-                              zip.getInputStream(entry).use { input ->
-                                  so.outputStream().use { out ->
-                                      val buf = ByteArray(65536)
-                                      var written = 0L
-                                      while (true) {
-                                          coroutineContext.ensureActive()
-                                          val n = input.read(buf)
-                                          if (n < 0) break
-                                          written += n
-                                          check(written <= entry.size)
-                                          out.write(buf, 0, n)
-                                      }
-                                      check(written == entry.size)
-                                  }
-                              }
-                          }
-                          check(digest(so.inputStream()).contentEquals(expected)) { "Downloaded engine SHA-256 differs from installed SDK; refusing incompatible binary" }
-                          coroutineContext.ensureActive()
-                          check(so.renameTo(target)) { "Unable to commit verified engine" }
-                          progress(1f)
-                          target
-                      } finally {
-                          aar.delete()
-                          so.delete()
-                      }
-                  }
-              }
-          }''')
-          (root / "ui/screens/CefriumDownloadRow.kt").write_text(r'''package com.webtoapp.ui.screens
-          
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.platform.LocalContext
-          import com.webtoapp.core.engine.CefriumDownload
-          import kotlinx.coroutines.*
-          
-          @Composable
-          internal fun CefriumDownloadRow(available: Boolean) {
-              val context = LocalContext.current
-              val scope = rememberCoroutineScope()
-              var file by remember { mutableStateOf<java.io.File?>(null) }
-              var job by remember { mutableStateOf<Job?>(null) }
-              var progress by remember { mutableFloatStateOf(0f) }
-              var message by remember { mutableStateOf("") }
-              val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-              LaunchedEffect(context) {
-                  file = withContext(Dispatchers.IO) { CefriumDownload.verifiedFile(context) }
-              }
-              Text("SDK " + com.cefrium.Cefrium.getVersion() + " · Chromium " + com.cefrium.Cefrium.getChromiumVersion(), style = MaterialTheme.typography.bodySmall)
-              Text(if (file != null) "已下载并校验 · %.1f MB".format((file?.length() ?: 0L) / 1048576.0) else "导出内核缓存：未下载（主程序已内置 SDK）", style = MaterialTheme.typography.bodySmall)
-              if (job != null) {
-                  LinearProgressIndicator(progress = { progress }, modifier = androidx.compose.ui.Modifier.fillMaxWidth())
-                  TextButton(onClick = { job?.cancel() }) { Text("取消下载") }
-              } else {
-                  Row {
-                      FilledTonalButton(enabled = available, onClick = {
-                          progress = 0f
-                          message = ""
-                          job = scope.launch {
-                              try {
-                                  file = CefriumDownload.download(context) { p -> main.post { progress = p } }
-                                  message = "下载成功：SHA-256 校验通过"
-                              } catch (e: CancellationException) {
-                                  message = "已取消"
-                                  throw e
-                              } catch (e: Exception) {
-                                  message = "下载失败：" + e.message
-                              } finally { job = null }
-                          }
-                      }) { Text(if (file == null) "下载引擎" else "校验下载") }
-                      if (file != null) TextButton(onClick = {
-                          job = scope.launch {
-                              try {
-                                  if (CefriumDownload.delete(context)) { file = null; message = "已删除下载缓存" }
-                                  else message = "删除失败"
-                              } finally { job = null }
-                          }
-                      }) { Text("删除") }
-                  }
-              }
-              if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-          }''')
-          (root / "core/engine/CefriumRuntime.kt").write_text(r'''package com.webtoapp.core.engine
-          
-          import android.content.Context
-          import android.os.Build
-          import java.util.zip.ZipFile
-          
-          internal object CefriumRuntime {
-              val required = setOf("libcef.so", "libbrowser_kernel.so", "libEGL_angle.so", "libGLESv2_angle.so")
-              data class Info(val available: Boolean, val bytes: Long, val missing: Set<String>, val detail: String)
-              fun inspect(context: Context): Info {
-                  if (Build.VERSION.SDK_INT < 29 || !Build.SUPPORTED_ABIS.contains("arm64-v8a") || !android.os.Process.is64Bit()) {
-                      return Info(false, 0, required, "Requires Android 10+ and 64-bit ARM process")
-                  }
-                  val found = mutableMapOf<String, Long>()
-                  val app = context.applicationInfo
-                  val apks = listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()
-                  for (path in apks) {
-                      runCatching {
-                          ZipFile(path).use { zip ->
-                              for (name in required) {
-                                  val e = zip.getEntry("lib/arm64-v8a/$name")
-                                  if (e != null && e.size > 0) found[name] = e.size
-                              }
-                          }
-                      }
-                  }
-                  val missing = required - found.keys
-                  return Info(missing.isEmpty(), found.values.sum(), missing,
-                      if (missing.isEmpty()) "ARM64 native files present; runtime not yet tested"
-                      else "Missing: " + missing.joinToString())
-              }
-          }''')
-          (root / "ui/screens/CefriumDiagnostics.kt").write_text(r'''package com.webtoapp.ui.screens
-          
-          import android.os.Handler
-          import android.os.Looper
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.unit.dp
-          import androidx.compose.ui.viewinterop.AndroidView
-          import com.webtoapp.core.engine.*
-          import com.webtoapp.data.model.WebViewConfig
-          import kotlinx.coroutines.delay
-          
-          @Composable
-          internal fun CefriumDiagnostics(info: CefriumRuntime.Info?) {
-              var open by remember { mutableStateOf(false) }
-              var result by remember { mutableStateOf("尚未运行网页测试") }
-              var showDetails by remember { mutableStateOf(false) }
-              val context = LocalContext.current
-              if (info != null) {
-                  Text("架构：ARM64 · 核心库：%.1f MB".format(info.bytes / 1048576.0), style = MaterialTheme.typography.bodySmall)
-                  Text(if (info.available) "核心文件完整（非运行证明）" else info.detail, style = MaterialTheme.typography.bodySmall)
-                  Text(result, style = MaterialTheme.typography.bodySmall)
-                  TextButton(enabled = info.available, onClick = { result = "正在初始化内核…"; open = true }) { Text("实际运行检测") }
-                  TextButton(onClick = { showDetails = true }) { Text("SDK 官方诊断信息") }
-              }
-              if (showDetails) {
-                  AlertDialog(onDismissRequest = { showDetails = false }, title = { Text("Cefrium SDK 诊断") },
-                      text = { Text(runCatching { com.cefrium.Cefrium.diagnostics(context) }.getOrElse { it.toString() }, modifier = Modifier.heightIn(max = 360.dp).then(Modifier)) },
-                      confirmButton = { TextButton(onClick = { showDetails = false }) { Text("关闭") } })
-              }
-              if (open) {
-                  val engine = remember { CefriumEngine() }
-                  val handler = remember { Handler(Looper.getMainLooper()) }
-                  var active by remember { mutableStateOf(true) }
-                  var finished by remember { mutableStateOf(false) }
-                  fun report(message: String) {
-                      handler.post { if (active && !finished) { result = message; finished = true } }
-                  }
-                  DisposableEffect(engine) {
-                      onDispose { active = false; runCatching { engine.destroy() } }
-                  }
-                  LaunchedEffect(engine) {
-                      delay(20000)
-                      if (!finished) { result = "检测超时：未获得 JavaScript 回调"; finished = true }
-                  }
-                  AlertDialog(
-                      onDismissRequest = { open = false },
-                      title = { Text("Cefrium 实际运行检测") },
-                      text = {
-                          Column {
-                              Text(result)
-                              AndroidView(modifier = Modifier.fillMaxWidth().height(160.dp), factory = {
-                                  try {
-                                      val callback = object : BrowserEngineCallback {
-                                          override fun onPageStarted(url: String?) {}
-                                          override fun onPageFinished(url: String?) {}
-                                          override fun onProgressChanged(progress: Int) {}
-                                          override fun onTitleChanged(title: String?) {
-                                              if (title != "WTA_CEF_TEST") return
-                                              handler.post {
-                                                  if (active && !finished) {
-                                                      engine.evaluateJavascript("document.title + '|' + navigator.userAgent") { value ->
-                                                          if (value?.contains("WTA_CEF_TEST|") == true) report("网页及 JS 回调通过：" + value.substringAfter("WTA_CEF_TEST|").trim('"'))
-                                                          else report("JS 回调异常：" + (value ?: "null"))
-                                                      }
-                                                  }
-                                              }
-                                          }
-                                          override fun onIconReceived(icon: android.graphics.Bitmap?) {}
-                                          override fun onError(errorCode: Int, description: String) { report("加载失败：$errorCode $description") }
-                                          override fun onSslError(error: String) { report(error) }
-                                          override fun onExternalLink(url: String) {}
-                                          override fun onShowCustomView(view: android.view.View?, callback: Any?) {}
-                                          override fun onHideCustomView() {}
-                                          override fun onDownloadStart(url: String, userAgent: String, contentDisposition: String, mimeType: String, contentLength: Long, referrer: String?) {}
-                                      }
-                                      engine.createView(context, WebViewConfig(), callback).also { view ->
-                                          view.post { if (active) runCatching { engine.loadUrl("data:text/html,%3Ctitle%3EWTA_CEF_TEST%3C%2Ftitle%3E%3Ch2%3ECefrium%20OK%3C%2Fh2%3E") }.onFailure { report("加载异常：" + it.message) } }
-                                      }
-                                  } catch (e: Throwable) {
-                                      report("初始化失败：" + e.javaClass.simpleName + " " + e.message)
-                                      android.widget.FrameLayout(it)
-                                  }
-                              })
-                          }
-                      },
-                      confirmButton = { TextButton(onClick = { open = false }) { Text("关闭") } }
-                  )
-              }
-          }''')
           (root / "core/engine/CefriumEngine.kt").write_text(r'''package com.webtoapp.core.engine
           
           import android.app.Activity
@@ -556,7 +203,6 @@ jobs:
                   browser = b
                   try {
                       b.setJavaScriptEnabled(config.javaScriptEnabled)
-                      b.setMediaPlaybackRequiresUserGesture(!config.mediaAutoplayEnabled)
                       b.setPinchToZoomEnabled(config.zoomEnabled)
                       b.setZoomLevel(ln(config.pageZoomPercent.coerceIn(25, 300) / 100.0) / ln(1.2))
                       b.setNavigationClient(object : CefriumNavigationClient {
@@ -639,8 +285,160 @@ jobs:
           s = p.read_text()
           replace('    <application\n', '    <application\n        android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"\n        tools:replace="android:zygotePreloadName"\n')
           p.write_text(s)
+
+          # Standard bundled GeckoView: restore all native files and omni.ja.
+          gecko_libs = ("libxul.so", "libmozglue.so", "libgeckoffi.so", "libmozavutil.so",
+                        "libmozavcodec.so", "libgkcodecs.so", "libminidump_analyzer.so",
+                        "libnss3.so", "libfreebl3.so", "libsoftokn3.so", "liblgpllibs.so",
+                        "libplugin-container.so", "libcrashhelper.so")
+          for name in ("app/build.gradle.kts", "shell/build.gradle.kts"):
+              p = Path(name)
+              t = p.read_text()
+              for lib in gecko_libs:
+                  t = t.replace('            excludes += "**/' + lib + '"\n', '')
+              for asset in ("assets/omni.ja", "**/omni.ja"):
+                  t = t.replace('            excludes += "' + asset + '"\n', '')
+              if name.startswith("shell"):
+                  start = t.index('tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {')
+                  end = t.index('\nabstract class SyncNativeExecutableJniLibsTask', start)
+                  assert "Removed bundled GeckoView omni.ja" in t[start:end]
+                  t = t[:start] + t[end:]
+              p.write_text(t)
+          (root / "core/engine/BundledEngineRuntime.kt").write_text(r'''package com.webtoapp.core.engine
+
+          import android.content.Context
+          import android.os.Build
+          import java.util.zip.ZipFile
+
+          internal object BundledEngineRuntime {
+              private val gecko = setOf("lib/arm64-v8a/libxul.so", "lib/arm64-v8a/libmozglue.so", "assets/omni.ja")
+              private val cefrium = setOf("lib/arm64-v8a/libcef.so", "lib/arm64-v8a/libbrowser_kernel.so",
+                  "lib/arm64-v8a/libEGL_angle.so", "lib/arm64-v8a/libGLESv2_angle.so")
+              data class Info(val available: Boolean, val bytes: Long, val missing: Set<String>)
+              @Synchronized
+              fun inspect(context: Context, type: EngineType): Info {
+                  val expected = when (type) {
+                      EngineType.GECKOVIEW -> gecko
+                      EngineType.CEFRIUM -> cefrium
+                      else -> emptySet()
+                  }
+                  if (expected.isEmpty()) return Info(true, 0, emptySet())
+                  if (Build.VERSION.SDK_INT < 29 || !Build.SUPPORTED_ABIS.contains("arm64-v8a") ||
+                      !android.os.Process.is64Bit()) return Info(false, 0, expected)
+                  val found = mutableMapOf<String, Long>()
+                  val info = context.applicationInfo
+                  for (path in listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()) {
+                      runCatching {
+                          ZipFile(path).use { zip ->
+                              expected.forEach { name ->
+                                  val entry = zip.getEntry(name)
+                                  if (entry != null && entry.size > 0) found[name] = entry.size
+                              }
+                          }
+                      }
+                  }
+                  val missing = expected - found.keys
+                  return Info(missing.isEmpty(), found.values.sum(), missing)
+              }
+          }
+          ''')
+          edit("core/engine/EngineType.kt", "requiresDownload = true", "requiresDownload = false")
+          edit("core/engine/download/EngineFileManager.kt", "        if (!type.requiresDownload) return true", """        if (type == EngineType.GECKOVIEW || type == EngineType.CEFRIUM) {
+                      return com.webtoapp.core.engine.BundledEngineRuntime.inspect(context, type).available
+                  }
+                  if (!type.requiresDownload) return true""")
+          edit("core/engine/download/EngineFileManager.kt", "        val abiDir = getAbiDir(type, abi)", """        if (type == EngineType.GECKOVIEW || type == EngineType.CEFRIUM) {
+                      return abi == "arm64-v8a" && com.webtoapp.core.engine.BundledEngineRuntime.inspect(context, type).available
+                  }
+                  val abiDir = getAbiDir(type, abi)""")
+          p = root / "core/engine/EngineManager.kt"
+          t = p.read_text()
+          start = t.index("            EngineType.SYSTEM_WEBVIEW, EngineType.CEFRIUM -> true")
+          end = t.index("\n        }\n    }", start)
+          t = t[:start] + '            EngineType.SYSTEM_WEBVIEW -> true\n            EngineType.CEFRIUM, EngineType.GECKOVIEW -> BundledEngineRuntime.inspect(context, type).available' + t[end:]
+          t = t.replace("!type.requiresDownload -> EngineStatus.READY", "!type.requiresDownload -> if (isEngineAvailable(type)) EngineStatus.READY else EngineStatus.NOT_DOWNLOADED")
+          p.write_text(t)
+          p = root / "core/engine/EngineViewFactory.kt"
+          t = p.read_text()
+          start = t.index("        if (type == EngineType.GECKOVIEW) {")
+          end = t.index("        return type", start)
+          t = t[:start] + '''        if (type != EngineType.SYSTEM_WEBVIEW) {
+                      check(BundledEngineRuntime.inspect(context, type).available) {
+                          "Selected browser engine files missing: " + type.name
+                      }
+                  }
+          ''' + t[end:]
+          p.write_text(t)
+          # Both bundled cards use the same existing card component.
+          p = root / "ui/screens/BrowserKernelScreen.kt"
+          t = p.read_text()
+          start = t.index("                if (EngineType.CEFRIUM.supported) {")
+          end = t.index("\n            }\n            }", start)
+          t = t[:start] + '''                listOf(EngineType.CEFRIUM, EngineType.GECKOVIEW).filter { it.supported }.forEach { type ->
+                              val runtime = remember(type) { com.webtoapp.core.engine.BundledEngineRuntime.inspect(context, type) }
+                              EngineCard(
+                                  name = type.displayName,
+                                  description = if (type == EngineType.CEFRIUM) "独立 Chromium · 内置" else "独立 Firefox · 内置",
+                                  icon = if (type == EngineType.CEFRIUM) Icons.Outlined.WebAsset else Icons.Outlined.LocalFireDepartment,
+                                  statusText = if (runtime.available) "已内置" else "文件缺失",
+                                  statusColor = if (runtime.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                  actions = {
+                                      Spacer(modifier = Modifier.height(8.dp))
+                                      Text(if (type == EngineType.CEFRIUM) "SDK 0.23.0" else "GeckoView " + GeckoEngineDownloader.DEFAULT_VERSION,
+                                          style = MaterialTheme.typography.bodySmall)
+                                      Text("核心文件：" + formatFileSize(runtime.bytes), style = MaterialTheme.typography.bodySmall)
+                                      if (!runtime.available) Text(runtime.missing.joinToString(), style = MaterialTheme.typography.bodySmall)
+                                  }
+                              )
+                          }''' + t[end:]
+          p.write_text(t)
+          # The export shell already contains Gecko, so no external injection.
+          p = root / "core/apkbuilder/ApkBuilder.kt"
+          t = p.read_text()
+          start = t.index("        val geckoEngineFiles = if (mode == ModifyApkMode.FULL")
+          end = t.index("\n", t.index("}.orEmpty()", start))
+          t = t[:start] + "        val geckoRuntimeEntries = emptySet<String>()" + t[end:]
+          start = t.index('                if (mode == ModifyApkMode.FULL && config.engineType == "GECKOVIEW") {')
+          end = t.index("\n                }", start) + len("\n                }")
+          assert "injectGeckoViewRuntime" in t[start:end]
+          t = t[:start] + t[end:]
+          # Keep both complete engines and shared resources in each export for the initial compatibility build.
+          t = t.replace('config.engineType != "CEFRIUM" && !requiredNativeLib(libName, config.appType) -> {',
+                        'config.engineType !in setOf("SYSTEM_WEBVIEW", "GECKOVIEW", "CEFRIUM") && !requiredNativeLib(libName, config.appType) -> {')
+          t = t.replace('config.engineType != "CEFRIUM" && editorOnlyAsset(', 'config.engineType !in setOf("SYSTEM_WEBVIEW", "GECKOVIEW", "CEFRIUM") && editorOnlyAsset(')
+          t = t.replace('config.engineType != "CEFRIUM" && perfConfig != null &&', 'config.engineType !in setOf("SYSTEM_WEBVIEW", "GECKOVIEW", "CEFRIUM") && perfConfig != null &&')
+          t = t.replace('if (config.engineType == "GECKOVIEW") {\n            components += GECKOVIEW_RUNTIME_COMPONENTS',
+                        'if (config.engineType in setOf("SYSTEM_WEBVIEW", "GECKOVIEW", "CEFRIUM")) {\n            components += GECKOVIEW_RUNTIME_COMPONENTS')
+          p.write_text(t)
+          edit("core/apkbuilder/ApkBuilder.kt", "        if (strippedNativeLibSize > 0) {", """        if (mode == ModifyApkMode.FULL) {
+                      ZipFile(outputApk).use { apk ->
+                          val required = listOf("assets/omni.ja", "lib/arm64-v8a/libxul.so", "lib/arm64-v8a/libmozglue.so",
+                              "lib/arm64-v8a/libcef.so", "lib/arm64-v8a/libbrowser_kernel.so",
+                              "lib/arm64-v8a/libEGL_angle.so", "lib/arm64-v8a/libGLESv2_angle.so")
+                          check(required.all { (apk.getEntry(it)?.size ?: 0L) > 0L }) {
+                              "Export APK is missing bundled browser runtime files"
+                          }
+                      }
+                  }
+                  if (strippedNativeLibSize > 0) {""")
+          # Keep the existing build selector and persist the selected enum.
+          p = root / "ui/screens/BuildApkScreen.kt"
+          t = p.read_text()
+          t = t.replace('2 -> onEngineSelected("CEFRIUM")', '2 -> if (com.webtoapp.core.engine.BundledEngineRuntime.inspect(cefContext, com.webtoapp.core.engine.EngineType.CEFRIUM).available) onEngineSelected("CEFRIUM")')
+          needle = """fun EngineSelectionCard(
+              selectedEngine: String,
+              isGeckoDownloaded: Boolean,
+              onEngineSelected: (String) -> Unit
+          ) {"""
+          assert t.count(needle) == 1
+          t = t.replace(needle, needle + "\n    val cefContext = androidx.compose.ui.platform.LocalContext.current")
+          t = t.replace("三内核 APK 导出测试：仅支持 ARM64、Android 10 及以上；高级功能尚未验证。", "内置三内核 · ARM64 · Android 10 及以上")
+          t = t.replace("Cefrium · 内置 ARM64 独立 Chromium", "Cefrium · 已内置，无需下载")
+          t = t.replace("Strings.engineGeckoNotDownloaded,", '"GeckoView 内置文件缺失，请重新安装主程序",')
+          p.write_text(t)
+
           PY
-      - name: Ensure unrelated audio mixing code remains unchanged
+      - name: Ensure audio mixing remains untouched
         run: git diff --exit-code -- app/src/main/java/com/webtoapp/ui/screens/AudioMixingSettingRow.kt
       - name: Check main app dependency and manifest compatibility
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
@@ -656,7 +454,7 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true :shell:assembleRelease --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-shell-template-38
+          name: three-engine-shell-template-39-bundled
           path: shell/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -676,32 +474,16 @@ jobs:
           assert embedded == actual, "Wrong shell embedded in host"
           with zipfile.ZipFile(shell) as apk:
               libs = [n for n in apk.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
-              required = {"lib/arm64-v8a/" + n for n in ("libcef.so", "libbrowser_kernel.so", "libEGL_angle.so", "libGLESv2_angle.so")}
-              assert required <= set(libs), f"Missing Cefrium shell libraries: {required - set(libs)}"
+              required = {"assets/omni.ja", *("lib/arm64-v8a/" + n for n in ("libxul.so", "libmozglue.so", "libcef.so", "libbrowser_kernel.so", "libEGL_angle.so", "libGLESv2_angle.so"))}
+              assert required <= set(apk.namelist()), f"Shell missing: {required - set(apk.namelist())}"
           with zipfile.ZipFile(host[0]) as apk:
-              assert required <= set(apk.namelist()), "Host missing Cefrium native runtime"
+              assert required <= set(apk.namelist()), f"Host missing: {required - set(apk.namelist())}"
               print("Shell ARM64 libraries:", libs)
-          # The exact official AAR resolved by Gradle must match the installed
-          # SDK binary used by the in-app download verification.
-          import os
-          gradle = Path(os.environ.get("GRADLE_USER_HOME", str(Path.home() / ".gradle")))
-          aars = list((gradle / "caches/modules-2/files-2.1/com.cefrium/cefrium-native-codecs-arm64-v8a/0.23.0").glob("*/*.aar"))
-          assert aars, "Official ARM64 native module AAR missing from Gradle cache"
-          def digest_entry(path, entry):
-              with zipfile.ZipFile(path) as z, z.open(entry) as src:
-                  h = hashlib.sha256()
-                  for chunk in iter(lambda: src.read(1024 * 1024), b""):
-                      h.update(chunk)
-                  return h.hexdigest()
-          expected = digest_entry(aars[0], "jni/arm64-v8a/libcef.so")
-          assert expected == digest_entry(host[0], "lib/arm64-v8a/libcef.so"), "Official download and host libcef differ"
-          assert expected == digest_entry(shell, "lib/arm64-v8a/libcef.so"), "Official download and shell libcef differ"
-          print("Official downloadable Cefrium runtime SHA256:", expected)
           print("Embedded three-engine shell SHA256:", actual)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-export-test-38
+          name: three-engine-arm64-export-test-39-bundled
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
