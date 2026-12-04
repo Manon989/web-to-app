@@ -1,0 +1,144 @@
+name: Extra engine smoke APKs
+on:
+  push:
+    branches: [experimental-extra-engines]
+    paths: ['.github/workflows/extra-engine-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    name: ${{ matrix.engine }} ARM64 smoke APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [wpe, cefrium]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+      - name: Prepare isolated browser project
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          sdkmanager "platforms;android-37"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          engine = os.environ["ENGINE"]
+          is_wpe = engine == "wpe"
+          project = Path("extra-engine-smoke")
+          src = project / "app/src/main"
+          java = src / "java/com/webtoapp/enginesmoke"
+          java.mkdir(parents=True, exist_ok=True)
+          repo = 'maven { url = uri("https://maven.cefrium.com"); content { includeGroup("com.cefrium") } }'
+          (project / "settings.gradle.kts").write_text('pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal(); ' + repo + ' } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral(); ' + repo + ' } }\nrootProject.name = "ExtraEngineSmoke"\ninclude(":app")\n')
+          plugin = '' if is_wpe else 'id("com.cefrium") version "0.23.0"'
+          dependency = 'org.wpewebkit.wpeview:wpeview:0.3.3' if is_wpe else 'com.cefrium:cefrium-sdk:0.23.0'
+          (project / "app/build.gradle.kts").write_text(f'''
+          plugins {{
+              id("com.android.application") version "9.4.0"
+              {plugin}
+          }}
+          android {{
+              namespace = "com.webtoapp.enginesmoke"
+              compileSdk = 37
+              defaultConfig {{
+                  applicationId = "com.webtoapp.enginesmoke.{engine}"
+                  minSdk = 29
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "0.1-smoke"
+                  ndk {{ abiFilters += "arm64-v8a" }}
+              }}
+          }}
+          dependencies {{
+              implementation("{dependency}")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("androidx.mediarouter:mediarouter:1.7.0")
+              implementation("androidx.core:core:1.16.0")
+              implementation("androidx.browser:browser:1.8.0")
+          }}
+          ''')
+          (project / "gradle.properties").write_text("android.useAndroidX=true\norg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8\n")
+          appname = ' android:name="org.wpewebkit.WPEApplication"' if is_wpe else ''
+          label = "WebKit Smoke" if is_wpe else "Cefrium Smoke"
+          (src / "AndroidManifest.xml").write_text(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application{appname} android:label="{label}" android:theme="@style/Theme.AppCompat.Light.NoActionBar" android:usesCleartextTraffic="true" android:allowBackup="false">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>''')
+          engine_import = 'org.wpewebkit.wpeview.WPEView' if is_wpe else 'com.cefrium.CefriumBrowser'
+          engine_type = 'WPEView' if is_wpe else 'CefriumBrowser'
+          init = 'browser = new WPEView(this); content.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));' if is_wpe else 'browser = CefriumBrowser.createWithSurface(this); content.addView(browser.getSurfaceContainer(), new LinearLayout.LayoutParams(-1, 0, 1));'
+          cleanup = 'browser.destroy();' if is_wpe else 'browser.close();'
+          (java / "MainActivity.java").write_text(f'''package com.webtoapp.enginesmoke;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.widget.LinearLayout;
+          import android.widget.EditText;
+          import android.widget.Button;
+          import android.text.InputType;
+          import androidx.appcompat.app.AppCompatActivity;
+          import {engine_import};
+          public class MainActivity extends AppCompatActivity {{
+              private {engine_type} browser;
+              @Override public void onCreate(Bundle state) {{
+                  super.onCreate(state);
+                  LinearLayout content = new LinearLayout(this);
+                  content.setOrientation(LinearLayout.VERTICAL);
+                  content.setOnApplyWindowInsetsListener((v, insets) -> {{
+                      android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                      v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                      return insets;
+                  }});
+                  LinearLayout toolbar = new LinearLayout(this);
+                  EditText url = new EditText(this);
+                  url.setSingleLine(true);
+                  url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                  url.setText("http://127.0.0.1:8000/");
+                  toolbar.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
+                  Button go = new Button(this);
+                  go.setText("Go");
+                  toolbar.addView(go);
+                  Button back = new Button(this);
+                  back.setText("Back");
+                  toolbar.addView(back);
+                  content.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+                  setContentView(content);
+                  {init}
+                  go.setOnClickListener(v -> {{
+                      String value = url.getText().toString().trim();
+                      if (!value.startsWith("http://") && !value.startsWith("https://")) value = "https://" + value;
+                      browser.loadUrl(value);
+                  }});
+                  back.setOnClickListener(v -> {{ if (browser.canGoBack()) browser.goBack(); }});
+                  browser.loadUrl(url.getText().toString());
+              }}
+              @Override protected void onDestroy() {{
+                  if (browser != null) {{ {cleanup} }}
+                  super.onDestroy();
+              }}
+          }}
+          ''')
+          PY
+      - name: Build APK
+        run: gradle -p extra-engine-smoke :app:assembleDebug --stacktrace --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.engine }}-arm64-smoke-apk
+          path: extra-engine-smoke/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
