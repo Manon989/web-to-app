@@ -20,9 +20,11 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: ${{ matrix.engine == 'wpe' && '17' || '25' }}
       - name: Prepare Android SDK without legacy tools package
         shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is missing}}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
@@ -33,10 +35,22 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" "platform-tools" "build-tools;37.0.0"
+          if [[ "$ENGINE" == wpe ]]; then
+            PLATFORM=android-36
+          else
+            PLATFORM=android-37.2
+          fi
+          if [[ ! -f "$SDK_ROOT/platforms/$PLATFORM/android.jar" ]]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;$PLATFORM"
+          fi
+          test -f "$SDK_ROOT/platforms/$PLATFORM/android.jar"
+          if [[ ! -d "$SDK_ROOT/build-tools/36.0.0" ]]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;36.0.0"
+          fi
+          echo "SDK platform ready: $PLATFORM"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.7.1'
+          gradle-version: ${{ matrix.engine == 'wpe' && '9.6.0' || '9.7.1' }}
       - name: Prepare isolated browser project
         env:
           ENGINE: ${{ matrix.engine }}
@@ -54,6 +68,7 @@ jobs:
           (project / "settings.gradle.kts").write_text('pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal(); ' + repo + ' } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral(); ' + repo + ' } }\nrootProject.name = "ExtraEngineSmoke"\ninclude(":app")\n')
           plugin = '' if is_wpe else 'id("com.cefrium") version "0.23.0"'
           dependency = 'org.wpewebkit.wpeview:wpeview:0.3.3' if is_wpe else 'com.cefrium:cefrium-sdk:0.23.0'
+          compile_sdk = 'compileSdk = 36' if is_wpe else 'compileSdk { version = release(37) { minorApiLevel = 2 } }'
           (project / "app/build.gradle.kts").write_text(f'''
           plugins {{
               id("com.android.application") version "9.4.0"
@@ -61,7 +76,7 @@ jobs:
           }}
           android {{
               namespace = "com.webtoapp.enginesmoke"
-              compileSdk = 37
+              {compile_sdk}
               defaultConfig {{
                   applicationId = "com.webtoapp.enginesmoke.{engine}"
                   minSdk = 29
