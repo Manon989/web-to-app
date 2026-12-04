@@ -112,11 +112,18 @@ jobs:
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(true)\n        (engine as? CefriumEngine)?.resume()")
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)\n        (engine as? CefriumEngine)?.pause()")
           edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)\n        (engine as? CefriumEngine)?.pause()")
+          edit("ui/screens/AudioMixingSettingRow.kt", "    val context = LocalContext.current", """    val context = LocalContext.current
+              var cefriumAvailable by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+              androidx.compose.runtime.LaunchedEffect(context) {
+                  cefriumAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                      com.webtoapp.core.engine.CefriumRuntime.inspect(context).available
+                  }
+              }""")
           edit("ui/screens/AudioMixingSettingRow.kt", "    WtaToggleRow(", '''    Column(verticalArrangement = Arrangement.spacedBy(WtaSpacing.ContentGap)) {
               Text("浏览器内核 · 当前：${engine.displayName}")
               EngineType.entries.filter { it.supported }.forEach { candidate ->
                   TextButton(enabled = !echEnabled || candidate == EngineType.GECKOVIEW, onClick = {
-                      if (candidate == EngineType.GECKOVIEW && geckoAvailable != true) onOpenBrowserKernel()
+                      if ((candidate == EngineType.GECKOVIEW && geckoAvailable != true) ||\n                          (candidate == EngineType.CEFRIUM && !cefriumAvailable)) onOpenBrowserKernel()
                       else onEngineSelected(candidate)
                   }) {
                       Text((if (engine == candidate) "✓ " else "") + candidate.displayName)
@@ -209,7 +216,7 @@ jobs:
                   if (strippedNativeLibSize > 0) {""")
           edit("core/apkbuilder/ApkBuilder.kt", "        val geckoEngineFiles = if (mode == ModifyApkMode.FULL", """        val downloadedCefrium = if (config.engineType == "CEFRIUM") com.webtoapp.core.engine.CefriumDownload.verifiedFile(context) else null
                   val geckoEngineFiles = if (mode == ModifyApkMode.FULL""")
-          edit("core/apkbuilder/ApkBuilder.kt", "                        entry.name.startsWith(\\"lib/\\") -> {", """                        entry.name == "lib/arm64-v8a/libcef.so" && downloadedCefrium != null -> {
+          edit("core/apkbuilder/ApkBuilder.kt", "                        entry.name.startsWith(\"lib/\") -> {", """                        entry.name == "lib/arm64-v8a/libcef.so" && downloadedCefrium != null -> {
                               if (entry.method == ZipEntry.STORED) writeEntryStoredStreaming(zipOut, entry.name, downloadedCefrium)
                               else ZipUtils.writeEntryDeflatedStreaming(zipOut, entry.name, downloadedCefrium)
                               logger.log("Using SHA-256-verified downloaded Cefrium runtime")
