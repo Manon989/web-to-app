@@ -983,7 +983,20 @@ class ShellActivity : AppCompatActivity() {
             backgroundMedia.onFocusLost(!isFinishing && !isChangingConfigurations)
         }
         if (hasFocus) {
-            if (customView != null || immersiveFullscreenEnabled) {
+            // Reapplying the whole edge-to-edge/IME policy on each focus gain
+            // can transiently resize Chromium's viewport while it resumes.
+            // Keep the existing layout when the requested bars are already in place.
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
+            val barsMatch = insets != null &&
+                insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()) == showStatusBarInFullscreen &&
+                insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars()) == showNavigationBarInFullscreen
+            val keepNativeLayout = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                (browserSurface?.webView ?: webView) != null &&
+                immersiveFullscreenEnabled && customView == null &&
+                showStatusBarInFullscreen && barsMatch
+            if (keepNativeLayout) {
+                refreshStatusBarAppearance()
+            } else if (customView != null || immersiveFullscreenEnabled) {
                 applyImmersiveFullscreen(true, isDarkTheme = isSystemInDarkMode())
             } else {
                 refreshStatusBarAppearance()
