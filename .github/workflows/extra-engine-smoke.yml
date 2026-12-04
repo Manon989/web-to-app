@@ -82,8 +82,8 @@ jobs:
                   applicationId = "com.webtoapp.enginesmoke.{engine}"
                   minSdk = {min_sdk}
                   targetSdk = 35
-                  versionCode = 1
-                  versionName = "0.1-smoke"
+                  versionCode = 2
+                  versionName = "0.2-diagnostics"
                   ndk {{ abiFilters += "arm64-v8a" }}
               }}
               packaging {{ jniLibs {{ useLegacyPackaging = true }} }}
@@ -164,6 +164,127 @@ jobs:
                   super.onDestroy();
               }}
           }}
+          ''')
+          if is_wpe:
+              (java / "MainActivity.java").write_text('''package com.webtoapp.enginesmoke;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.view.ViewGroup;
+          import android.widget.LinearLayout;
+          import android.widget.EditText;
+          import android.widget.Button;
+          import android.widget.TextView;
+          import android.text.InputType;
+          import androidx.appcompat.app.AppCompatActivity;
+          import org.wpewebkit.wpeview.WPEView;
+          import org.wpewebkit.wpeview.WPEViewClient;
+          import org.wpewebkit.wpeview.WPEChromeClient;
+          import org.wpewebkit.wpeview.WPEResourceRequest;
+          import org.wpewebkit.wpeview.WPEResourceResponse;
+          public class MainActivity extends AppCompatActivity {
+              private WPEView browser;
+              private TextView status;
+              private EditText url;
+              private boolean ready, started, destroyed;
+              private int navigation;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private void show(String msg) { if (!destroyed) status.setText(msg); }
+              private Button button(String name, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(name);
+                  b.setOnClickListener(v -> action.run());
+                  return b;
+              }
+              @Override public void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  LinearLayout content = new LinearLayout(this);
+                  content.setOrientation(LinearLayout.VERTICAL);
+                  content.setOnApplyWindowInsetsListener((v, insets) -> {
+                      android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                      v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                      return insets;
+                  });
+                  url = new EditText(this);
+                  url.setSingleLine(true);
+                  url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                  url.setText("http://127.0.0.1:8000/");
+                  content.addView(url, new LinearLayout.LayoutParams(-1, -2));
+                  LinearLayout toolbar = new LinearLayout(this);
+                  toolbar.addView(button("Go", () -> navigate(url.getText().toString().trim())), new LinearLayout.LayoutParams(0, -2, 1));
+                  toolbar.addView(button("Test", this::offlineTest), new LinearLayout.LayoutParams(0, -2, 1));
+                  toolbar.addView(button("Web", () -> navigate("https://example.com")), new LinearLayout.LayoutParams(0, -2, 1));
+                  content.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+                  status = new TextView(this);
+                  status.setTextIsSelectable(true);
+                  status.setText("Waiting for WebKit surface...");
+                  content.addView(status, new LinearLayout.LayoutParams(-1, -2));
+                  setContentView(content);
+                  try {
+                      browser = new WPEView(this);
+                      browser.setWPEViewClient(new WPEViewClient() {
+                          @Override public void onViewReady(WPEView view) {
+                              ready = true;
+                              show("Surface ready");
+                              if (!started) { started = true; view.post(() -> { if (!destroyed) offlineTest(); }); }
+                          }
+                          @Override public void onPageStarted(WPEView view, String address) { show("Loading: " + address); }
+                          @Override public void onPageFinished(WPEView view, String address) {
+                              show("Page finished: " + address + " | checking JS");
+                              int current = navigation;
+                              view.evaluateJavascript("document.readyState + ' | ' + document.title", value -> {
+                                  if (current == navigation) show("Finished | JS: " + value);
+                              });
+                          }
+                          @Override public void onReceivedHttpError(WPEView view, WPEResourceRequest request, WPEResourceResponse response) {
+                              show("HTTP error: " + response.getStatusCode());
+                          }
+                      });
+                      content.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+                      browser.requestFocus();
+                      handler.postDelayed(() -> {
+                          if (!destroyed && !ready) show("Surface not ready after 10s. Screenshot this status.");
+                      }, 10000);
+                  } catch (Exception | LinkageError e) { show("WebKit init error: " + e); }
+              }
+              private boolean available() {
+                  if (browser == null || !ready) { show("WebKit surface not ready"); return false; }
+                  return true;
+              }
+              private void watchLoad() {
+                  int current = ++navigation;
+                  handler.postDelayed(() -> {
+                      if (!destroyed && navigation == current && browser != null && browser.getProgress() < 100) {
+                          show("Load timeout | progress " + browser.getProgress() + "%");
+                      }
+                  }, 15000);
+              }
+              private void offlineTest() {
+                  if (!available()) return;
+                  show("Testing offline rendering...");
+                  watchLoad();
+                  browser.loadHtml("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>WPE offline test</title></head><body style='background:#def4e3;color:#173822;font:24px sans-serif;padding:20px'><h2>WebKit rendering OK</h2><p>This page needs no network.</p><p id='js'>JavaScript pending</p><script>document.getElementById('js').textContent='JavaScript OK'</script></body></html>", null);
+              }
+              private void navigate(String address) {
+                  if (!available() || address.isEmpty()) return;
+                  if (!address.startsWith("http://") && !address.startsWith("https://")) address = "https://" + address;
+                  url.setText(address);
+                  show("Loading: " + address);
+                  watchLoad();
+                  browser.loadUrl(address);
+              }
+              @Override protected void onDestroy() {
+                  destroyed = true;
+                  handler.removeCallbacksAndMessages(null);
+                  if (browser != null) {
+                      if (browser.getParent() instanceof ViewGroup) ((ViewGroup) browser.getParent()).removeView(browser);
+                      browser.destroy();
+                  }
+                  super.onDestroy();
+              }
+          }
           ''')
           PY
       - name: Build APK
