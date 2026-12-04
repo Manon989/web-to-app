@@ -51,6 +51,12 @@ jobs:
           replace('abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")', 'abiFilters += listOf("arm64-v8a")')
           replace('    implementation("androidx.appcompat:appcompat:1.6.1")', '    implementation("androidx.appcompat:appcompat:1.7.0")\n    implementation("androidx.mediarouter:mediarouter:1.7.0")\n    implementation("androidx.browser:browser:1.8.0")\n    implementation("androidx.core:core:1.16.0")\n    implementation("com.cefrium:cefrium-sdk:0.23.0")')
           p.write_text(s)
+          # Keep only the public Cronet API for source compatibility. Its native
+          # runtime shares Chromium internals with Cefrium and cannot coexist.
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+          replace('implementation("org.chromium.net:cronet-embedded:143.7445.0")', 'implementation("org.chromium.net:cronet-api:143.7445.0")')
+          p.write_text(s)
           # Android permits one application zygote preload entry. Retain Chromium's
           # implementation; use Gecko's supported non-zygote isolated process mode.
           p = Path("app/src/main/AndroidManifest.xml")
@@ -78,6 +84,11 @@ jobs:
               source = p.read_text()
               assert source.count(old) == count, (path, old, source.count(old))
               p.write_text(source.replace(old, new))
+          # In this preview, prevent the optional Cronet forwarder from loading
+          # a mismatched native library or downloading it on demand.
+          edit("core/webview/CronetDependencyManager.kt", "fun isCronetReady(context: Context): Boolean = resolveCronetLib(context) != null", "fun isCronetReady(context: Context): Boolean = false")
+          edit("core/webview/CronetDependencyManager.kt", "if (isCronetReady(context)) return@withLock true", "return@withLock false\n        @Suppress(\"UNREACHABLE_CODE\")\n        if (isCronetReady(context)) return@withLock true")
+          edit("core/webview/CronetForwarder.kt", "        val existing = engineRef\n", "        return null\n        @Suppress(\"UNREACHABLE_CODE\")\n        val existing = engineRef\n")
           edit("core/engine/EngineType.kt", "requiresDownload = true\n    );", 'requiresDownload = true\n    ),\n\n    CEFRIUM("Cefrium (Chromium)", 140, false);')
           edit("core/engine/EngineType.kt", "GECKOVIEW -> Strings.engineGeckoviewDesc", 'GECKOVIEW -> Strings.engineGeckoviewDesc\n            CEFRIUM -> "独立 Chromium 内核（实验性预览）"')
           edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> CefriumEngine()")
@@ -220,11 +231,13 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
       - name: Compile main app Kotlin
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:compileStandardDebugKotlin --stacktrace --console=plain --max-workers=2
+      - name: Check duplicate runtime classes
+        run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugDuplicateClasses --stacktrace --console=plain --max-workers=2
       - name: Build ARM64 preview APK (export disabled)
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:assembleStandardDebug --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-preview-31
+          name: three-engine-arm64-preview-32
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
