@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>内核测试页</title><style>
+*{box-sizing:border-box}body{margin:0;padding:16px;font:16px system-ui,sans-serif;background:#f6f7fa;color:#25252a}button,select,input,textarea{font:inherit;padding:8px;margin:4px 0;max-width:100%}article{padding:14px;background:white;border-radius:12px;margin:12px 0;box-shadow:0 2px 7px #0001}#scroll{max-height:220px;overflow:auto;overscroll-behavior:contain}.chip{display:inline-block;cursor:pointer;padding:12px;background:#e3e9f7;border-radius:8px}iframe{width:100%;height:90px;border:1px solid #ddd}#stats{position:sticky;top:0;background:#f6f7faee;padding:8px;z-index:1}#body{transform-origin:top left}small{color:#555}
+</style><div id="stats">点击数：<span id="count">0</span>　<small id="frame">帧间隔待测</small></div><div id="body">
+<h2>触摸 / 缩放 / 流式渲染</h2><p>长按这段普通文字应能正常选择复制。页面数据仅存在本机。</p>
+<article><button id="native">原生按钮</button> <div class="chip" id="custom">模拟正则组件</div><details><summary>展开 / 收起</summary>测试内容</details>
+<select><option>选项 A</option><option>选项 B</option></select><input placeholder="测试输入法"><textarea placeholder="输入与长按选择"></textarea></article>
+<article><button id="z85">CSS 85%</button><button id="z100">CSS 100%</button><small>仅测试 CSS 缩放，非内核缩放。</small><iframe srcdoc="<button onclick='this.textContent=\'点击成功\''>iframe 点击测试</button>"></iframe></article>
+<article><button id="stream">开始/停止模拟流式输出</button><div id="output"></div></article>
+<article id="scroll"></article><div id="cards"></div></div><script>
+let n=0;const count=document.querySelector('#count');for(const id of ['native','custom']) document.getElementById(id).addEventListener('click',()=>count.textContent=++n);
+const container=document.querySelector('#body');document.querySelector('#z85').onclick=()=>container.style.zoom='.85';document.querySelector('#z100').onclick=()=>container.style.zoom='1';
+for(let i=0;i<25;i++){let p=document.createElement('p');p.textContent='内部滚动内容 '+(i+1);document.querySelector('#scroll').append(p);}
+for(let i=0;i<60;i++){let el=document.createElement('article');el.innerHTML='<b>模拟聊天消息 '+(i+1)+'</b><p>这是可正常选择的长段文字。滚动时应保持平滑，点击时不应意外选中文字。</p><span class="chip">展开内容</span>';el.lastChild.addEventListener('click',()=>{el.lastChild.textContent=el.lastChild.textContent==='展开内容'?'点击成功':'展开内容';count.textContent=++n});document.querySelector('#cards').append(el);}
+let timer=null;document.querySelector('#stream').onclick=()=>{if(timer){clearInterval(timer);timer=null;return;}const out=document.querySelector('#output');timer=setInterval(()=>{if(out.textContent.length>4000)out.textContent='';out.append(' 流式更新测试 ');},50)};
+let last=0,arr=[],display=0;function frame(t){if(last&&t-last<250)arr.push(t-last);last=t;if(arr.length>=60&&t-display>1000){arr.sort((a,b)=>a-b);document.querySelector('#frame').textContent='rAF P95 '+arr[Math.floor(arr.length*.95)].toFixed(1)+' ms';arr=[];display=t;}requestAnimationFrame(frame)}requestAnimationFrame(frame);
+</script></html>

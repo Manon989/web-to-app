@@ -1,0 +1,45 @@
+name: Experimental engine lab
+on:
+  push:
+    branches: [multi-engine-lab]
+    paths:
+      - 'experiments/engine-lab/**'
+      - '.github/workflows/engine-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: wpe
+            java: '17'
+            gradle: '9.4.1'
+            sdk: '36'
+          - engine: cefrium
+            java: '25'
+            gradle: '9.7.1'
+            sdk: '37'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK platform
+        run: sdkmanager "platforms;android-${{ matrix.sdk }}"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ matrix.gradle }}
+      - name: Assemble ARM64 test APK
+        working-directory: experiments/engine-lab/${{ matrix.engine }}
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.engine }}-lab-arm64
+          path: experiments/engine-lab/${{ matrix.engine }}/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
