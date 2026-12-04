@@ -1,4 +1,4 @@
-name: Three engine integration preflight
+name: Three engine integration preview
 on:
   push:
     branches: [three-engine-integration]
@@ -9,7 +9,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -70,6 +70,161 @@ jobs:
           s = p.read_text()
           s = "\n".join(line for line in s.splitlines() if not line.startswith("org.gradle.jvmargs="))
           p.write_text(s + "\norg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8\n")
+          # First real application integration, preview only. Stable export templates
+          # are deliberately not used for this experimental engine.
+          root = Path("app/src/main/java/com/webtoapp")
+          def edit(path, old, new, count=1):
+              p = root / path
+              source = p.read_text()
+              assert source.count(old) == count, (path, old, source.count(old))
+              p.write_text(source.replace(old, new))
+          edit("core/engine/EngineType.kt", "requiresDownload = true\n    );", 'requiresDownload = true\n    ),\n\n    CEFRIUM("Cefrium (Chromium)", 140, false);')
+          edit("core/engine/EngineType.kt", "GECKOVIEW -> Strings.engineGeckoviewDesc", 'GECKOVIEW -> Strings.engineGeckoviewDesc\n            CEFRIUM -> "独立 Chromium 内核（实验性预览）"')
+          edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> CefriumEngine()")
+          edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW, EngineType.CEFRIUM -> true")
+          edit("core/engine/EngineManager.kt", "return fileManager.deleteEngineFiles(type)", "return type.requiresDownload && fileManager.deleteEngineFiles(type)")
+          edit("core/engine/EngineViewFactory.kt", "        val webView = com.webtoapp.core.webview.WtaWebView(context).apply {", '''        if (engineType == EngineType.CEFRIUM) {
+              val engine = CefriumEngine()
+              val view = engine.createView(context, config, callbacks.toBrowserEngineCallback())
+              view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+              return BrowserSurface.fromEngine(engine, view)
+          }
+
+          val webView = com.webtoapp.core.webview.WtaWebView(context).apply {''')
+          edit("core/engine/BrowserSurface.kt", "get() = engine != null", "get() = engine?.engineType == EngineType.GECKOVIEW")
+          edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(true)\n        (engine as? CefriumEngine)?.resume()")
+          edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false)\n        (engine as? CefriumEngine)?.pause()")
+          edit("core/engine/BrowserSurface.kt", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)", "        (engine as? GeckoViewEngine)?.setDisplayVisible(false, collapseSurface = true)\n        (engine as? CefriumEngine)?.pause()")
+          edit("ui/screens/AudioMixingSettingRow.kt", "    WtaToggleRow(", '''    Column(verticalArrangement = Arrangement.spacedBy(WtaSpacing.ContentGap)) {
+              Text("浏览器内核 · 当前：${engine.displayName}")
+              EngineType.entries.filter { it.supported }.forEach { candidate ->
+                  TextButton(enabled = !echEnabled || candidate == EngineType.GECKOVIEW, onClick = {
+                      if (candidate == EngineType.GECKOVIEW && geckoAvailable != true) onOpenBrowserKernel()
+                      else onEngineSelected(candidate)
+                  }) {
+                      Text((if (engine == candidate) "✓ " else "") + candidate.displayName)
+                  }
+              }
+              if (engine == EngineType.CEFRIUM) Text("实验性预览：暂不支持导出 APK")
+          }
+          WtaToggleRow(''')
+          edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '    ): BuildResult {\n        return BuildResult.Error("Three-engine preview build: APK export is not available. Use the stable build for export.")\n        @Suppress("UNREACHABLE_CODE")\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {')
+          (root / "core/engine/CefriumEngine.kt").write_text(r'''package com.webtoapp.core.engine
+          
+          import android.app.Activity
+          import android.content.Context
+          import android.content.ContextWrapper
+          import android.view.View
+          import android.view.ViewGroup
+          import android.webkit.ValueCallback
+          import com.cefrium.CefriumBrowser
+          import com.cefrium.CefriumNavigationClient
+          import com.cefrium.CefriumChromeClient
+          import com.cefrium.CefriumLoadError
+          import com.webtoapp.data.model.WebViewConfig
+          import kotlin.math.ln
+          
+          internal class CefriumEngine : BrowserEngine {
+              override val engineType = EngineType.CEFRIUM
+              private var browser: CefriumBrowser? = null
+              private var title: String? = null
+              private var findResult: ((Int, Int) -> Unit)? = null
+              private var paused = false
+          
+              private fun activity(context: Context): Activity {
+                  var c = context
+                  while (c is ContextWrapper) {
+                      if (c is Activity) return c
+                      val base = c.baseContext
+                      if (base === c) break
+                      c = base
+                  }
+                  error("Cefrium requires an Activity host")
+              }
+          
+              override fun createView(context: Context, config: WebViewConfig, callback: BrowserEngineCallback): View {
+                  check(browser == null)
+                  val b = CefriumBrowser.createWithSurface(activity(context))
+                  browser = b
+                  try {
+                      b.setJavaScriptEnabled(config.javaScriptEnabled)
+                      b.setPinchToZoomEnabled(config.zoomEnabled)
+                      b.setZoomLevel(ln(config.pageZoomPercent.coerceIn(25, 300) / 100.0) / ln(1.2))
+                      b.setNavigationClient(object : CefriumNavigationClient {
+                          override fun onLoadStart(browser: CefriumBrowser, url: String) {
+                              callback.onPageStarted(url)
+                          }
+                          override fun onLoadingStateChanged(browser: CefriumBrowser, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
+                              callback.onNavigationStateChanged(canGoBack, canGoForward)
+                              if (!loading) callback.onPageFinished(browser.getUrl())
+                          }
+                          override fun onProgressChanged(browser: CefriumBrowser, percent: Int) {
+                              callback.onProgressChanged(percent)
+                          }
+                          override fun onLoadError(browser: CefriumBrowser, error: CefriumLoadError) {
+                              callback.onError(error.getErrorCode(), error.getDescription().orEmpty())
+                          }
+                      })
+                      b.setChromeClient(object : CefriumChromeClient {
+                          override fun onTitleChanged(browser: CefriumBrowser, title: String) {
+                              this@CefriumEngine.title = title
+                              callback.onTitleChanged(title)
+                          }
+                      })
+                      return b.getSurfaceContainer().apply {
+                          (parent as? ViewGroup)?.removeView(this)
+                      }
+                  } catch (e: Throwable) {
+                      browser = null
+                      b.close()
+                      throw e
+                  }
+              }
+          
+              override fun loadUrl(url: String) { browser?.loadUrl(url) }
+              override fun evaluateJavascript(script: String, resultCallback: ((String?) -> Unit)?) {
+                  val b = browser
+                  if (b == null) { resultCallback?.invoke(null); return }
+                  if (resultCallback == null) b.evaluateJavaScript(script)
+                  else b.evaluateJavaScript(script, ValueCallback { resultCallback(it) })
+              }
+              override fun canGoBack() = browser?.canGoBack() == true
+              override fun goBack() { browser?.goBack() }
+              override fun canGoForward() = browser?.canGoForward() == true
+              override fun goForward() { browser?.goForward() }
+              override fun reload() { browser?.reload() }
+              override fun stopLoading() { browser?.stopLoading() }
+              override fun getCurrentUrl(): String? = browser?.getUrl()
+              override fun getTitle(): String? = title
+              override fun getView(): View? = browser?.getSurfaceContainer()
+              fun resume() { if (paused) { paused = false; browser?.onResume() } }
+              fun pause() { if (!paused) { paused = true; browser?.onPause() } }
+              override fun destroy() {
+                  val b = browser ?: return
+                  browser = null
+                  val v = b.getSurfaceContainer()
+                  (v.parent as? ViewGroup)?.removeView(v)
+                  b.close()
+              }
+              override fun clearCache(includeDiskFiles: Boolean) { if (includeDiskFiles) browser?.clearCache() }
+              override fun clearHistory() { browser?.executeDevToolsMethod("Page.resetNavigationHistory", "{}", null) }
+          }
+          ''')
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+          anchor = "    buildTypes {\n"
+          assert s.count(anchor) == 1
+          p.write_text(s.replace(anchor, anchor + '        debug { applicationIdSuffix = ".threeengine" }\n', 1))
           PY
       - name: Check main app dependency and manifest compatibility
-        run: gradle -PallowDebugSignedRelease=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
+        run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
+      - name: Compile main app Kotlin
+        run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:compileStandardDebugKotlin --stacktrace --console=plain --max-workers=2
+      - name: Build ARM64 preview APK (export disabled)
+        run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:assembleStandardDebug --stacktrace --console=plain --max-workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: three-engine-arm64-preview-31
+          path: app/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
