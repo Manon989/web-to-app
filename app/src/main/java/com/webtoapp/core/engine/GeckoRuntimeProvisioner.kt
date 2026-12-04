@@ -136,6 +136,10 @@ object GeckoRuntimeProvisioner {
             context
         } catch (_: Exception) {
             val fileManager = EngineFileManager(context)
+            if (!fileManager.isEngineDownloaded(
+                    EngineType.GECKOVIEW,
+                    com.webtoapp.core.engine.download.GeckoEngineDownloader.DEFAULT_VERSION
+                )) return context
             val omniJa = fileManager.getOmniJaFile(EngineType.GECKOVIEW)
             val container = ensureOmniContainer(omniJa, File(context.applicationInfo.sourceDir))
             if (container != null) {
@@ -210,7 +214,10 @@ object GeckoRuntimeProvisioner {
 
     private fun resolveAbiLibDir(context: Context): File? {
         val fileManager = EngineFileManager(context)
-        if (!fileManager.isEngineDownloaded(EngineType.GECKOVIEW)) return null
+        if (!fileManager.isEngineDownloaded(
+                EngineType.GECKOVIEW,
+                com.webtoapp.core.engine.download.GeckoEngineDownloader.DEFAULT_VERSION
+            )) return null
         val libRoot = File(fileManager.getEngineDir(EngineType.GECKOVIEW), "lib")
         for (abi in Build.SUPPORTED_ABIS) {
             val dir = File(libRoot, abi)

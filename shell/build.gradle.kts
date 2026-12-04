@@ -571,7 +571,7 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.26.0")
     implementation("org.tukaani:xz:1.9")
 
-    if (!isFdroidBuild) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:142.0.20250827004350")
+    if (!isFdroidBuild) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:161.0.20261130185826")
 
     implementation("org.chromium.net:cronet-embedded:143.7445.0")
 

@@ -30,7 +30,7 @@ class GeckoEngineDownloader(
         private const val TAG = "GeckoEngineDownloader"
         private const val MAVEN_BASE_URL = "https://maven.mozilla.org/maven2/org/mozilla/geckoview"
 
-        const val DEFAULT_VERSION = "142.0.20250827004350"
+        const val DEFAULT_VERSION = "161.0.20261130185826"
         val SUPPORTED_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
         private val ABI_ARTIFACT_MAP = mapOf(
