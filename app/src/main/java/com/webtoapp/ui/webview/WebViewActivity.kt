@@ -1365,7 +1365,21 @@ open class WebViewActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             backgroundMedia.onFocusGained()
-            applyImmersiveFullscreen(customView != null || immersiveFullscreenEnabled)
+            // Match the exported shell: do not reset the viewport on a native
+            // WebView focus gain when the configured system bars are already correct.
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
+            val barsMatch = insets != null &&
+                insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()) == showStatusBarInFullscreen &&
+                insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars()) == showNavigationBarInFullscreen
+            val keepNativeLayout = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                (browserSurface?.webView ?: webView) != null &&
+                immersiveFullscreenEnabled && customView == null &&
+                showStatusBarInFullscreen && barsMatch
+            if (keepNativeLayout) {
+                refreshStatusBarAppearance()
+            } else {
+                applyImmersiveFullscreen(customView != null || immersiveFullscreenEnabled)
+            }
         } else {
             backgroundMedia.onFocusLost(!isFinishing && !isChangingConfigurations)
         }
