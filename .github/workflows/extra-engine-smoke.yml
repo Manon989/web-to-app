@@ -82,8 +82,8 @@ jobs:
                   applicationId = "com.webtoapp.enginesmoke.{engine}"
                   minSdk = {min_sdk}
                   targetSdk = 35
-                  versionCode = 2
-                  versionName = "0.2-diagnostics"
+                  versionCode = 3
+                  versionName = "0.3-surface-diagnostics"
                   ndk {{ abiFilters += "arm64-v8a" }}
               }}
               packaging {{ jniLibs {{ useLegacyPackaging = true }} }}
@@ -173,6 +173,8 @@ jobs:
           import android.view.View;
           import android.view.WindowInsets;
           import android.view.ViewGroup;
+          import android.view.SurfaceView;
+          import android.widget.FrameLayout;
           import android.widget.LinearLayout;
           import android.widget.EditText;
           import android.widget.Button;
@@ -188,7 +190,9 @@ jobs:
               private WPEView browser;
               private TextView status;
               private EditText url;
-              private boolean ready, started, destroyed;
+              private boolean ready, started, destroyed, callbackSeen;
+              private FrameLayout host;
+              private int checks;
               private int navigation;
               private final Handler handler = new Handler(Looper.getMainLooper());
               private void show(String msg) { if (!destroyed) status.setText(msg); }
@@ -221,14 +225,21 @@ jobs:
                   status.setTextIsSelectable(true);
                   status.setText("Waiting for WebKit surface...");
                   content.addView(status, new LinearLayout.LayoutParams(-1, -2));
+                  host = new FrameLayout(this);
+                  content.addView(host, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(content);
+                  handler.postDelayed(this::initBrowser, 500);
+              }
+              private void initBrowser() {
+                  if (destroyed) return;
+                  show("Creating WebKit engine...");
                   try {
                       browser = new WPEView(this);
+                      show("Engine created; attaching rendering view...");
                       browser.setWPEViewClient(new WPEViewClient() {
                           @Override public void onViewReady(WPEView view) {
-                              ready = true;
-                              show("Surface ready");
-                              if (!started) { started = true; view.post(() -> { if (!destroyed) offlineTest(); }); }
+                              callbackSeen = true;
+                              if (!started) show("View-ready callback received; checking actual surface...");
                           }
                           @Override public void onPageStarted(WPEView view, String address) { show("Loading: " + address); }
                           @Override public void onPageFinished(WPEView view, String address) {
@@ -242,15 +253,43 @@ jobs:
                               show("HTTP error: " + response.getStatusCode());
                           }
                       });
-                      content.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
-                      browser.requestFocus();
-                      handler.postDelayed(() -> {
-                          if (!destroyed && !ready) show("Surface not ready after 10s. Screenshot this status.");
-                      }, 10000);
+                      host.addView(browser, new FrameLayout.LayoutParams(-1, -1));
+                      browser.requestLayout();
+                      host.requestLayout();
+                      handler.postDelayed(this::checkSurface, 300);
                   } catch (Exception | LinkageError e) { show("WebKit init error: " + e); }
               }
+              private SurfaceView findSurface(View view) {
+                  if (view instanceof SurfaceView) return (SurfaceView) view;
+                  if (view instanceof ViewGroup) {
+                      ViewGroup group = (ViewGroup) view;
+                      for (int i = 0; i < group.getChildCount(); i++) {
+                          SurfaceView found = findSurface(group.getChildAt(i));
+                          if (found != null) return found;
+                      }
+                  }
+                  return null;
+              }
+              private void checkSurface() {
+                  if (destroyed || browser == null || started) return;
+                  SurfaceView surface = findSurface(browser);
+                  boolean valid = surface != null && surface.getHolder().getSurface().isValid();
+                  String detail = "View " + browser.getWidth() + "x" + browser.getHeight()
+                      + " | callback " + callbackSeen + " | surface " + (surface == null ? "missing" : valid ? "valid" : "invalid");
+                  if (valid && browser.getWidth() > 0 && browser.getHeight() > 0) {
+                      ready = true;
+                      started = true;
+                      show(detail);
+                      offlineTest();
+                  } else if (++checks < 40) {
+                      show(detail);
+                      handler.postDelayed(this::checkSurface, 300);
+                  } else {
+                      show("Surface timeout | " + detail + " | tap TEST for direct load");
+                  }
+              }
               private boolean available() {
-                  if (browser == null || !ready) { show("WebKit surface not ready"); return false; }
+                  if (browser == null || destroyed) { show("Engine unavailable"); return false; }
                   return true;
               }
               private void watchLoad() {
@@ -263,6 +302,7 @@ jobs:
               }
               private void offlineTest() {
                   if (!available()) return;
+                  started = true;
                   show("Testing offline rendering...");
                   watchLoad();
                   browser.loadHtml("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>WPE offline test</title></head><body style='background:#def4e3;color:#173822;font:24px sans-serif;padding:20px'><h2>WebKit rendering OK</h2><p>This page needs no network.</p><p id='js'>JavaScript pending</p><script>document.getElementById('js').textContent='JavaScript OK'</script></body></html>", null);
@@ -270,6 +310,7 @@ jobs:
               private void navigate(String address) {
                   if (!available() || address.isEmpty()) return;
                   if (!address.startsWith("http://") && !address.startsWith("https://")) address = "https://" + address;
+                  started = true;
                   url.setText(address);
                   show("Loading: " + address);
                   watchLoad();
