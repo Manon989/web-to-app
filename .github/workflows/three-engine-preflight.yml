@@ -51,6 +51,21 @@ jobs:
           replace('abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")', 'abiFilters += listOf("arm64-v8a")')
           replace('    implementation("androidx.appcompat:appcompat:1.6.1")', '    implementation("androidx.appcompat:appcompat:1.7.0")\n    implementation("androidx.mediarouter:mediarouter:1.7.0")\n    implementation("androidx.browser:browser:1.8.0")\n    implementation("androidx.core:core:1.16.0")\n    implementation("com.cefrium:cefrium-sdk:0.23.0")')
           p.write_text(s)
+          # Android permits one application zygote preload entry. Retain Chromium's
+          # implementation; use Gecko's supported non-zygote isolated process mode.
+          p = Path("app/src/main/AndroidManifest.xml")
+          manifest = p.read_text()
+          anchor = '    <application\n'
+          assert manifest.count(anchor) == 1
+          assert 'tools:replace=' not in manifest.split(anchor, 1)[1].split('>', 1)[0]
+          manifest = manifest.replace(anchor, anchor + '        android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"\n        tools:replace="android:zygotePreloadName"\n', 1)
+          p.write_text(manifest)
+          p = Path("app/src/google/java/com/webtoapp/core/engine/GeckoViewEngine.kt")
+          source = p.read_text()
+          anchor = 'val settingsBuilder = GeckoRuntimeSettings.Builder()'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, anchor + '\n                .appZygoteProcessEnabled(false)\n                .isolatedProcessEnabled(true)', 1)
+          p.write_text(source)
           p = Path("gradle.properties")
           s = p.read_text()
           s = "\n".join(line for line in s.splitlines() if not line.startswith("org.gradle.jvmargs="))
