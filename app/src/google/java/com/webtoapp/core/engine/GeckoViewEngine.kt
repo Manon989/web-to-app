@@ -797,7 +797,18 @@ class GeckoViewEngine(
         }
         prepareSessionNavigation(runtime, newSession)
 
-        val view = GeckoView(context)
+        val view = object : GeckoView(context) {
+            override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+                // Observe input only; leave all gesture handling to Gecko/APZ.
+                com.webtoapp.core.webview.GeckoRenderInteraction.note(this)
+                return super.dispatchTouchEvent(event)
+            }
+        }
+        // Prefer smooth frames when Android's adaptive refresh policy allows.
+        // Do not force a display mode or change the user's refresh-rate setting.
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            view.setRequestedFrameRate(android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+        }
         view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         view.setSession(newSession)
         displayDetached = false
@@ -832,6 +843,15 @@ class GeckoViewEngine(
         config: WebViewConfig
     ) {
         setupContentDelegate(session, callback)
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                if (this@GeckoViewEngine.session === session) {
+                    geckoView?.let {
+                        com.webtoapp.core.webview.GeckoRenderInteraction.note(it, 350L)
+                    }
+                }
+            }
+        }
         setupNavigationDelegate(session, callback)
         setupProgressDelegate(session, callback)
         setupPermissionDelegate(session)
