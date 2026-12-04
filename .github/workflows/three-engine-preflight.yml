@@ -94,7 +94,7 @@ jobs:
           edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> { check(CefriumRuntime.inspect(context).available) { \"Cefrium runtime missing or incompatible\" }; CefriumEngine() }")
           edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW -> true\n            EngineType.CEFRIUM -> CefriumRuntime.inspect(context).available")
           edit("core/engine/EngineManager.kt", "return fileManager.deleteEngineFiles(type)", "return type.requiresDownload && fileManager.deleteEngineFiles(type)")
-          edit("core/engine/EngineManager.kt", "        return when {\\n            !type.requiresDownload -> EngineStatus.READY", "        return when {\\n            type == EngineType.CEFRIUM && !isEngineAvailable(type) -> EngineStatus.NOT_DOWNLOADED\\n            !type.requiresDownload -> EngineStatus.READY")
+          edit("core/engine/EngineManager.kt", "        return when {\n            !type.requiresDownload -> EngineStatus.READY", "        return when {\n            type == EngineType.CEFRIUM && !isEngineAvailable(type) -> EngineStatus.NOT_DOWNLOADED\n            !type.requiresDownload -> EngineStatus.READY")
           edit("core/engine/EngineViewFactory.kt", "        if (config.dnsConfig.echEffective) {", """        if (type == EngineType.CEFRIUM) {
                       check(!config.dnsConfig.echEffective) { "Cefrium does not support the configured ECH mode" }
                       check(CefriumRuntime.inspect(context).available) { "Cefrium runtime missing or incompatible" }
@@ -142,6 +142,22 @@ jobs:
                               )
                           }
                           if (EngineType.GECKOVIEW.supported) {''')
+          edit("ui/screens/BuildApkScreen.kt", """fun EngineSelectionCard(
+              selectedEngine: String,
+              isGeckoDownloaded: Boolean,
+              onEngineSelected: (String) -> Unit
+          ) {""", """fun EngineSelectionCard(
+              selectedEngine: String,
+              isGeckoDownloaded: Boolean,
+              onEngineSelected: (String) -> Unit
+          ) {
+              val cefContext = androidx.compose.ui.platform.LocalContext.current
+              var cefAvailable by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+              androidx.compose.runtime.LaunchedEffect(cefContext) {
+                  cefAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                      com.webtoapp.core.engine.CefriumRuntime.inspect(cefContext).available
+                  }
+              }""")
           edit("ui/screens/BuildApkScreen.kt", '''            options = listOf(Strings.engineSystemWebView, Strings.engineGeckoView),
                       selectedIndex = if (selectedEngine == "GECKOVIEW") 1 else 0,
                       onSelect = { index ->
@@ -156,7 +172,7 @@ jobs:
                           when (index) {
                               0 -> onEngineSelected("SYSTEM_WEBVIEW")
                               1 -> if (isGeckoDownloaded) onEngineSelected("GECKOVIEW")
-                              2 -> onEngineSelected("CEFRIUM")
+                              2 -> if (cefAvailable) onEngineSelected("CEFRIUM")
                           }
                       }''')
           edit("ui/screens/BuildApkScreen.kt", "        if (!isGeckoDownloaded) {\n            Text(\n                Strings.engineGeckoNotDownloaded,", '''        Text(
@@ -165,7 +181,7 @@ jobs:
                       color = MaterialTheme.colorScheme.error
                   )
                   if (selectedEngine == "CEFRIUM") {
-                      Text("Cefrium · 内置 ARM64 独立 Chromium", style = MaterialTheme.typography.bodySmall)
+                      Text(if (cefAvailable) "Cefrium · ARM64 核心库已检出" else "Cefrium · 核心库缺失或检测中", style = MaterialTheme.typography.bodySmall)
                   }
                   if (!isGeckoDownloaded && selectedEngine == "GECKOVIEW") {
                       Text(
