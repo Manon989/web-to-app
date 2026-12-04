@@ -298,6 +298,9 @@ jobs:
                   t = t.replace('            excludes += "**/' + lib + '"\n', '')
               for asset in ("assets/omni.ja", "**/omni.ja"):
                   t = t.replace('            excludes += "' + asset + '"\n', '')
+              # AGP asset merging also filters *.ja independently of packaging.resources.
+              t = t.replace('ignoreAssetsPattern = "*.po:*.ja"', 'ignoreAssetsPattern = "*.po"')
+              assert '*.ja"' not in "\n".join(line for line in t.splitlines() if "ignoreAssetsPattern" in line), name
               if name.startswith("shell"):
                   start = t.index('tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {')
                   end = t.index('\nabstract class SyncNativeExecutableJniLibsTask', start)
@@ -454,7 +457,7 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true :shell:assembleRelease --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-shell-template-39-bundled
+          name: three-engine-shell-template-40-bundled
           path: shell/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -483,7 +486,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-export-test-39-bundled
+          name: three-engine-arm64-export-test-40-bundled
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
