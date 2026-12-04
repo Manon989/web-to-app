@@ -57,4 +57,4 @@ jobs:
           p.write_text(s + "\norg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8\n")
           PY
       - name: Check main app dependency and manifest compatibility
-        run: gradle :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
+        run: gradle -PallowDebugSignedRelease=true :app:checkStandardDebugAarMetadata :app:processStandardDebugMainManifest --stacktrace --console=plain
