@@ -1,4 +1,4 @@
-name: Three engine integration preview
+name: Three engine export integration
 on:
   push:
     branches: [three-engine-integration]
@@ -90,7 +90,7 @@ jobs:
           edit("core/webview/CronetDependencyManager.kt", "if (isCronetReady(context)) return@withLock true", "return@withLock false\n        @Suppress(\"UNREACHABLE_CODE\")\n        if (isCronetReady(context)) return@withLock true")
           edit("core/webview/CronetForwarder.kt", "        val existing = engineRef\n", "        return null\n        @Suppress(\"UNREACHABLE_CODE\")\n        val existing = engineRef\n")
           edit("core/engine/EngineType.kt", "requiresDownload = true\n    );", 'requiresDownload = true\n    ),\n\n    CEFRIUM("Cefrium (Chromium)", 140, false);')
-          edit("core/engine/EngineType.kt", "GECKOVIEW -> Strings.engineGeckoviewDesc", 'GECKOVIEW -> Strings.engineGeckoviewDesc\n            CEFRIUM -> "独立 Chromium 内核（实验性预览）"')
+          edit("core/engine/EngineType.kt", "GECKOVIEW -> Strings.engineGeckoviewDesc", 'GECKOVIEW -> Strings.engineGeckoviewDesc\n            CEFRIUM -> "独立 Chromium 内核（导出测试版）"')
           edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> CefriumEngine()")
           edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW, EngineType.CEFRIUM -> true")
           edit("core/engine/EngineManager.kt", "return fileManager.deleteEngineFiles(type)", "return type.requiresDownload && fileManager.deleteEngineFiles(type)")
@@ -116,16 +116,16 @@ jobs:
                       Text((if (engine == candidate) "✓ " else "") + candidate.displayName)
                   }
               }
-              if (engine == EngineType.CEFRIUM) Text("实验性预览：暂不支持导出 APK")
+              if (engine == EngineType.CEFRIUM) Text("ARM64 独立 Chromium · APK 导出测试")
           }
           WtaToggleRow(''')
           # Keep engine management and build selection in sync with the runtime enum.
           edit("ui/screens/BrowserKernelScreen.kt", "                if (EngineType.GECKOVIEW.supported) {", '''                if (EngineType.CEFRIUM.supported) {
                               EngineCard(
                                   name = EngineType.CEFRIUM.displayName,
-                                  description = "独立 Chromium · 已内置 · 仅预览，导出验证中",
+                                  description = "独立 Chromium · 已内置 · APK 导出测试",
                                   icon = Icons.Outlined.WebAsset,
-                                  statusText = "预览",
+                                  statusText = "测试",
                                   statusColor = MaterialTheme.colorScheme.primary,
                                   actions = {}
                               )
@@ -149,7 +149,7 @@ jobs:
                           }
                       }''')
           edit("ui/screens/BuildApkScreen.kt", "        if (!isGeckoDownloaded) {\n            Text(\n                Strings.engineGeckoNotDownloaded,", '''        Text(
-                      "实验版：独立 APK / AAB 导出暂未开放；选择将保存到应用配置。",
+                      "三内核 APK 导出测试：仅支持 ARM64、Android 10 及以上；高级功能尚未验证。",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.error
                   )
@@ -160,7 +160,23 @@ jobs:
                       Text(
                           Strings.engineGeckoNotDownloaded,''')
           edit("ui/screens/BuildApkScreen.kt", "        } else {\n            Text(\n                Strings.engineApkSizeWarning.replace", "        } else if (selectedEngine == \"GECKOVIEW\") {\n            Text(\n                Strings.engineApkSizeWarning.replace")
-          edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '    ): BuildResult {\n        return BuildResult.Error("Three-engine preview build: APK export is not available. Use the stable build for export.")\n        @Suppress("UNREACHABLE_CODE")\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {')
+          edit("core/apkbuilder/ApkBuilder.kt", "    ): BuildResult {\\n        if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {", '''    ): BuildResult {
+                  val export = webApp.apkExportConfig
+                  if (webApp.appType.requiresProcessExec || (export?.targetSdk ?: 35) < 29 ||
+                      (export?.minSdk != null && export.minSdk!! < 29)) {
+                      return BuildResult.Error("Three-engine template requires Android 10 (API 29) or later.")
+                  }
+                  val abis = export?.architecture?.abiFilters.orEmpty()
+                  if (abis.isNotEmpty() && abis != listOf("arm64-v8a")) {
+                      return BuildResult.Error("Three-engine export requires ARM64 or Universal architecture.")
+                  }
+                  if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {''')
+          edit("core/apkbuilder/ApkBuilder.kt", "!requiredNativeLib(libName, config.appType) -> {", 'config.engineType != "CEFRIUM" && !requiredNativeLib(libName, config.appType) -> {')
+          edit("core/apkbuilder/ApkBuilder.kt", "                        editorOnlyAsset(", '                        config.engineType != "CEFRIUM" && editorOnlyAsset(')
+          edit("core/apkbuilder/ApkBuilder.kt", "perfConfig != null && perfConfig.removeUnusedResources &&", 'config.engineType != "CEFRIUM" && perfConfig != null && perfConfig.removeUnusedResources &&')
+          edit("core/apkbuilder/ApkBuilder.kt", 'perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {', 'config.engineType != "CEFRIUM" && perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {')
+          edit("core/apkbuilder/ApkBuilder.kt", "minSdkOverride = sdk.minSdkRewrite,", "minSdkOverride = (sdk.minSdkRewrite ?: 29).coerceAtLeast(29),")
+          edit("core/apkbuilder/ApkBuilder.kt", "            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false", "            return false\\n            @Suppress(\\\"UNREACHABLE_CODE\\\")\\n            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false")
           (root / "core/engine/CefriumEngine.kt").write_text(r'''package com.webtoapp.core.engine
           
           import android.app.Activity
@@ -289,23 +305,41 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:compileStandardDebugKotlin --stacktrace --console=plain --max-workers=2
       - name: Check duplicate runtime classes
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:checkStandardDebugDuplicateClasses --stacktrace --console=plain --max-workers=2
-      - name: Build ARM64 preview APK (export disabled)
-        run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:assembleStandardDebug --stacktrace --console=plain --max-workers=2
-      - uses: actions/upload-artifact@v4
-        with:
-          name: three-engine-arm64-preview-34
-          path: app/build/outputs/apk/standard/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
       - name: Validate independent three-engine shell dependencies
         run: gradle -PallowDebugSignedRelease=true :shell:checkReleaseAarMetadata :shell:processReleaseMainManifest :shell:checkReleaseDuplicateClasses --stacktrace --console=plain --max-workers=2
       - name: Compile independent three-engine shell
         run: gradle -PallowDebugSignedRelease=true :shell:compileReleaseKotlin --stacktrace --console=plain --max-workers=2
-      - name: Build experimental shell template
+      - name: Build three-engine shell template
         run: gradle -PallowDebugSignedRelease=true :shell:assembleRelease --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-shell-template-34
+          name: three-engine-shell-template-35
           path: shell/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Embed newly built shell and build ARM64 export-test host
+        run: gradle -PallowDebugSignedRelease=true :app:assembleStandardDebug --stacktrace --console=plain --max-workers=2
+      - name: Verify embedded template is byte-identical to built shell
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, zipfile
+          host = list(Path("app/build/outputs/apk/standard/debug").glob("*.apk"))
+          assert len(host) == 1, host
+          shell = Path("shell/build/outputs/apk/release/shell-release.apk")
+          with zipfile.ZipFile(host[0]) as apk:
+              embedded = hashlib.sha256(apk.read("assets/template/webview_shell.apk")).hexdigest()
+          actual = hashlib.sha256(shell.read_bytes()).hexdigest()
+          assert embedded == actual, "Wrong shell embedded in host"
+          with zipfile.ZipFile(shell) as apk:
+              libs = [n for n in apk.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
+              assert libs, "Missing native libraries"
+              print("Shell ARM64 libraries:", libs)
+          print("Embedded three-engine shell SHA256:", actual)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: three-engine-arm64-export-test-35
+          path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
