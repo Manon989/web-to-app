@@ -55,7 +55,7 @@ jobs:
           # runtime shares Chromium internals with Cefrium and cannot coexist.
           p = Path("app/build.gradle.kts")
           s = p.read_text()
-          replace('implementation("org.chromium.net:cronet-embedded:143.7445.0")', 'implementation("org.chromium.net:cronet-api:143.7445.0")')
+          replace('implementation("org.chromium.net:cronet-embedded:143.7445.0")', 'implementation("org.chromium.net:cronet-api:143.7445.0") { exclude(group = "org.chromium.net", module = "cronet-shared") }')
           p.write_text(s)
           # Android permits one application zygote preload entry. Retain Chromium's
           # implementation; use Gecko's supported non-zygote isolated process mode.
@@ -237,7 +237,7 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true -PskipShellTemplateSync=true :app:assembleStandardDebug --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-preview-32
+          name: three-engine-arm64-preview-33
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
