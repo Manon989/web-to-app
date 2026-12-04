@@ -91,11 +91,17 @@ jobs:
           edit("core/webview/CronetForwarder.kt", "        val existing = engineRef\n", "        return null\n        @Suppress(\"UNREACHABLE_CODE\")\n        val existing = engineRef\n")
           edit("core/engine/EngineType.kt", "requiresDownload = true\n    );", 'requiresDownload = true\n    ),\n\n    CEFRIUM("Cefrium (Chromium)", 140, false);')
           edit("core/engine/EngineType.kt", "GECKOVIEW -> Strings.engineGeckoviewDesc", 'GECKOVIEW -> Strings.engineGeckoviewDesc\n            CEFRIUM -> "独立 Chromium 内核（导出测试版）"')
-          edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> CefriumEngine()")
-          edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW, EngineType.CEFRIUM -> true")
+          edit("core/engine/EngineManager.kt", "EngineType.GECKOVIEW -> createGeckoEngine(context)", "EngineType.GECKOVIEW -> createGeckoEngine(context)\n            EngineType.CEFRIUM -> { check(CefriumRuntime.inspect(context).available) { \"Cefrium runtime missing or incompatible\" }; CefriumEngine() }")
+          edit("core/engine/EngineManager.kt", "EngineType.SYSTEM_WEBVIEW -> true", "EngineType.SYSTEM_WEBVIEW -> true\n            EngineType.CEFRIUM -> CefriumRuntime.inspect(context).available")
           edit("core/engine/EngineManager.kt", "return fileManager.deleteEngineFiles(type)", "return type.requiresDownload && fileManager.deleteEngineFiles(type)")
+          edit("core/engine/EngineManager.kt", "        return when {\\n            !type.requiresDownload -> EngineStatus.READY", "        return when {\\n            type == EngineType.CEFRIUM && !isEngineAvailable(type) -> EngineStatus.NOT_DOWNLOADED\\n            !type.requiresDownload -> EngineStatus.READY")
+          edit("core/engine/EngineViewFactory.kt", "        if (config.dnsConfig.echEffective) {", """        if (type == EngineType.CEFRIUM) {
+                      check(!config.dnsConfig.echEffective) { "Cefrium does not support the configured ECH mode" }
+                      check(CefriumRuntime.inspect(context).available) { "Cefrium runtime missing or incompatible" }
+                  }
+                  if (config.dnsConfig.echEffective) {""")
           edit("core/engine/EngineViewFactory.kt", "        val webView = com.webtoapp.core.webview.WtaWebView(context).apply {", '''        if (engineType == EngineType.CEFRIUM) {
-              val engine = CefriumEngine()
+              val engine = EngineManager.getInstance(context).createEngine(EngineType.CEFRIUM, adBlocker())
               val view = engine.createView(context, config, callbacks.toBrowserEngineCallback())
               view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
               return BrowserSurface.fromEngine(engine, view)
@@ -120,14 +126,19 @@ jobs:
           }
           WtaToggleRow(''')
           # Keep engine management and build selection in sync with the runtime enum.
+          edit("ui/screens/BrowserKernelScreen.kt", "    val engineManager = remember { EngineManager.getInstance(context) }", """    val engineManager = remember { EngineManager.getInstance(context) }
+              var cefriumInfo by remember { mutableStateOf<com.webtoapp.core.engine.CefriumRuntime.Info?>(null) }
+              LaunchedEffect(Unit) {
+                  cefriumInfo = withContext(Dispatchers.IO) { com.webtoapp.core.engine.CefriumRuntime.inspect(context) }
+              }""")
           edit("ui/screens/BrowserKernelScreen.kt", "                if (EngineType.GECKOVIEW.supported) {", '''                if (EngineType.CEFRIUM.supported) {
                               EngineCard(
                                   name = EngineType.CEFRIUM.displayName,
-                                  description = "独立 Chromium · 已内置 · APK 导出测试",
+                                  description = "独立 Chromium · 内核检测",
                                   icon = Icons.Outlined.WebAsset,
-                                  statusText = "测试",
-                                  statusColor = MaterialTheme.colorScheme.primary,
-                                  actions = {}
+                                  statusText = if (cefriumInfo?.available == true) "已检出" else if (cefriumInfo == null) "检测中" else "不可用",
+                                  statusColor = if (cefriumInfo?.available == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                  actions = { CefriumDiagnostics(cefriumInfo) }
                               )
                           }
                           if (EngineType.GECKOVIEW.supported) {''')
@@ -171,12 +182,139 @@ jobs:
                       return BuildResult.Error("Three-engine export requires ARM64 or Universal architecture.")
                   }
                   if (!AdvancedAppTypes.isUsable(context, webApp.appType)) {''')
+          edit("core/apkbuilder/ApkBuilder.kt", "        if (strippedNativeLibSize > 0) {", """        if (config.engineType == "CEFRIUM") {
+                      ZipFile(outputApk).use { apk ->
+                          val missing = com.webtoapp.core.engine.CefriumRuntime.required.filter { name ->
+                              (apk.getEntry("lib/arm64-v8a/$name")?.size ?: 0L) <= 0L
+                          }
+                          check(missing.isEmpty()) { "Exported Cefrium APK missing native runtime: $missing" }
+                      }
+                  }
+                  if (strippedNativeLibSize > 0) {""")
           edit("core/apkbuilder/ApkBuilder.kt", "!requiredNativeLib(libName, config.appType) -> {", 'config.engineType != "CEFRIUM" && !requiredNativeLib(libName, config.appType) -> {')
           edit("core/apkbuilder/ApkBuilder.kt", "                        editorOnlyAsset(", '                        config.engineType != "CEFRIUM" && editorOnlyAsset(')
           edit("core/apkbuilder/ApkBuilder.kt", "perfConfig != null && perfConfig.removeUnusedResources &&", 'config.engineType != "CEFRIUM" && perfConfig != null && perfConfig.removeUnusedResources &&')
           edit("core/apkbuilder/ApkBuilder.kt", 'perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {', 'config.engineType != "CEFRIUM" && perfConfig != null && entry.name.startsWith("assets/") && isOptimizableAsset(entry.name) -> {')
           edit("core/apkbuilder/ApkBuilder.kt", "minSdkOverride = sdk.minSdkRewrite,", "minSdkOverride = (sdk.minSdkRewrite ?: 29).coerceAtLeast(29),")
           edit("core/apkbuilder/ApkBuilder.kt", "            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false", "            return false\n            @Suppress(\"UNREACHABLE_CODE\")\n            if (!(config.tlsFingerprint.forceHttp3 || config.dns.config.echEffective)) return false")
+          (root / "core/engine/CefriumRuntime.kt").write_text(r'''package com.webtoapp.core.engine
+          
+          import android.content.Context
+          import android.os.Build
+          import java.util.zip.ZipFile
+          
+          internal object CefriumRuntime {
+              val required = setOf("libcef.so", "libbrowser_kernel.so", "libEGL_angle.so", "libGLESv2_angle.so")
+              data class Info(val available: Boolean, val bytes: Long, val missing: Set<String>, val detail: String)
+              fun inspect(context: Context): Info {
+                  if (Build.VERSION.SDK_INT < 29 || !Build.SUPPORTED_ABIS.contains("arm64-v8a") || !android.os.Process.is64Bit()) {
+                      return Info(false, 0, required, "Requires Android 10+ and 64-bit ARM process")
+                  }
+                  val found = mutableMapOf<String, Long>()
+                  val app = context.applicationInfo
+                  val apks = listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()
+                  for (path in apks) {
+                      runCatching {
+                          ZipFile(path).use { zip ->
+                              for (name in required) {
+                                  val e = zip.getEntry("lib/arm64-v8a/$name")
+                                  if (e != null && e.size > 0) found[name] = e.size
+                              }
+                          }
+                      }
+                  }
+                  val missing = required - found.keys
+                  return Info(missing.isEmpty(), found.values.sum(), missing,
+                      if (missing.isEmpty()) "ARM64 native files present; runtime not yet tested"
+                      else "Missing: " + missing.joinToString())
+              }
+          }''')
+          (root / "ui/screens/CefriumDiagnostics.kt").write_text(r'''package com.webtoapp.ui.screens
+          
+          import android.os.Handler
+          import android.os.Looper
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.viewinterop.AndroidView
+          import com.webtoapp.core.engine.*
+          import com.webtoapp.data.model.WebViewConfig
+          import kotlinx.coroutines.delay
+          
+          @Composable
+          internal fun CefriumDiagnostics(info: CefriumRuntime.Info?) {
+              var open by remember { mutableStateOf(false) }
+              var result by remember { mutableStateOf("尚未运行网页测试") }
+              val context = LocalContext.current
+              if (info != null) {
+                  Text("架构：ARM64 · 核心库：%.1f MB".format(info.bytes / 1048576.0), style = MaterialTheme.typography.bodySmall)
+                  Text(if (info.available) "核心文件完整（非运行证明）" else info.detail, style = MaterialTheme.typography.bodySmall)
+                  Text(result, style = MaterialTheme.typography.bodySmall)
+                  TextButton(enabled = info.available, onClick = { result = "正在初始化内核…"; open = true }) { Text("实际运行检测") }
+              }
+              if (open) {
+                  val engine = remember { CefriumEngine() }
+                  val handler = remember { Handler(Looper.getMainLooper()) }
+                  var active by remember { mutableStateOf(true) }
+                  var finished by remember { mutableStateOf(false) }
+                  fun report(message: String) {
+                      handler.post { if (active && !finished) { result = message; finished = true } }
+                  }
+                  DisposableEffect(engine) {
+                      onDispose { active = false; runCatching { engine.destroy() } }
+                  }
+                  LaunchedEffect(engine) {
+                      delay(20000)
+                      if (!finished) { result = "检测超时：未获得 JavaScript 回调"; finished = true }
+                  }
+                  AlertDialog(
+                      onDismissRequest = { open = false },
+                      title = { Text("Cefrium 实际运行检测") },
+                      text = {
+                          Column {
+                              Text(result)
+                              AndroidView(modifier = Modifier.fillMaxWidth().height(160.dp), factory = {
+                                  try {
+                                      val callback = object : BrowserEngineCallback {
+                                          override fun onPageStarted(url: String?) {}
+                                          override fun onPageFinished(url: String?) {}
+                                          override fun onProgressChanged(progress: Int) {}
+                                          override fun onTitleChanged(title: String?) {
+                                              if (title != "WTA_CEF_TEST") return
+                                              handler.post {
+                                                  if (active && !finished) {
+                                                      engine.evaluateJavascript("document.title + '|' + navigator.userAgent") { value ->
+                                                          if (value?.contains("WTA_CEF_TEST|") == true) report("网页及 JS 回调通过：" + value.substringAfter("WTA_CEF_TEST|").trim('"'))
+                                                          else report("JS 回调异常：" + (value ?: "null"))
+                                                      }
+                                                  }
+                                              }
+                                          }
+                                          override fun onIconReceived(icon: android.graphics.Bitmap?) {}
+                                          override fun onError(errorCode: Int, description: String) { report("加载失败：$errorCode $description") }
+                                          override fun onSslError(error: String) { report(error) }
+                                          override fun onExternalLink(url: String) {}
+                                          override fun onShowCustomView(view: android.view.View?, callback: Any?) {}
+                                          override fun onHideCustomView() {}
+                                          override fun onDownloadStart(url: String, userAgent: String, contentDisposition: String, mimeType: String, contentLength: Long, referrer: String?) {}
+                                      }
+                                      engine.createView(context, WebViewConfig(), callback).also { view ->
+                                          view.post { if (active) runCatching { engine.loadUrl("data:text/html,%3Ctitle%3EWTA_CEF_TEST%3C%2Ftitle%3E%3Ch2%3ECefrium%20OK%3C%2Fh2%3E") }.onFailure { report("加载异常：" + it.message) } }
+                                      }
+                                  } catch (e: Throwable) {
+                                      report("初始化失败：" + e.javaClass.simpleName + " " + e.message)
+                                      android.widget.FrameLayout(it)
+                                  }
+                              })
+                          }
+                      },
+                      confirmButton = { TextButton(onClick = { open = false }) { Text("关闭") } }
+                  )
+              }
+          }''')
           (root / "core/engine/CefriumEngine.kt").write_text(r'''package com.webtoapp.core.engine
           
           import android.app.Activity
@@ -313,7 +451,7 @@ jobs:
         run: gradle -PallowDebugSignedRelease=true :shell:assembleRelease --stacktrace --console=plain --max-workers=2
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-shell-template-35
+          name: three-engine-shell-template-36
           path: shell/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -333,13 +471,16 @@ jobs:
           assert embedded == actual, "Wrong shell embedded in host"
           with zipfile.ZipFile(shell) as apk:
               libs = [n for n in apk.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
-              assert libs, "Missing native libraries"
+              required = {"lib/arm64-v8a/" + n for n in ("libcef.so", "libbrowser_kernel.so", "libEGL_angle.so", "libGLESv2_angle.so")}
+              assert required <= set(libs), f"Missing Cefrium shell libraries: {required - set(libs)}"
+          with zipfile.ZipFile(host[0]) as apk:
+              assert required <= set(apk.namelist()), "Host missing Cefrium native runtime"
               print("Shell ARM64 libraries:", libs)
           print("Embedded three-engine shell SHA256:", actual)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: three-engine-arm64-export-test-35
+          name: three-engine-arm64-export-test-36
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
           retention-days: 14
