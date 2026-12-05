@@ -79,8 +79,8 @@ android {
         minSdk = 24
 
         targetSdk = 36
-        versionCode = 93
-        versionName = "2.9.9"
+        versionCode = 92
+        versionName = "2.9.8"
         buildConfigField("boolean", "SHELL_RUNTIME_ONLY", "false")
         buildConfigField("boolean", "FDROID", isFdroidBuild.toString())
 
@@ -702,7 +702,7 @@ dependencies {
 
     implementation("com.android.tools.build:apksig:8.3.0")
 
-    if (!isFdroidBuild) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:142.0.20250827004350")
+    if (!isFdroidBuild) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:161.0.20261130185826")
 
     implementation("org.chromium.net:cronet-embedded:143.7445.0")
 
