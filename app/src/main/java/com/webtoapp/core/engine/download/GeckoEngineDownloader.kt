@@ -64,9 +64,13 @@ class GeckoEngineDownloader(
             }
 
             try {
+                if (!fileManager.purgeLegacyGeckoRuntime()) {
+                    _downloadState.value = DownloadState.Error("Could not completely remove legacy Gecko runtime and build caches")
+                    return@withContext false
+                }
                 val artifactName = ABI_ARTIFACT_MAP[targetAbi]
                     ?: throw IllegalArgumentException("Unsupported ABI: $targetAbi")
-                val tempAar = File(context.cacheDir, "geckoview_temp.aar")
+                val tempAar = File(context.cacheDir, "geckoview_${DEFAULT_VERSION}_temp.aar")
                 var lastError: String? = null
 
                 for ((index, candidateVersion) in versionCandidates.withIndex()) {

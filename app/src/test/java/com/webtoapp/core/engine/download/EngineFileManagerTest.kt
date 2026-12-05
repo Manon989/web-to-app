@@ -104,6 +104,35 @@ class EngineFileManagerTest {
         assertThat(engineDir.exists()).isFalse()
     }
 
+    @Test
+    fun `migration deletes legacy runtime and caches without touching project files`() {
+        val old = File(context.filesDir, "gecko_engine/lib/arm64-v8a/libxul.so")
+        val oldCache = File(context.filesDir, "apk_build_cache/app_1/base_unsigned.apk")
+        val oldTemplate = File(context.cacheDir, "shell_templates/shell.apk")
+        val oldDownload = File(context.cacheDir, "geckoview_temp.aar")
+        val project = File(context.filesDir, "migration_test_project.txt")
+        listOf(old, oldCache, oldTemplate, oldDownload, project).forEach {
+            it.parentFile?.mkdirs()
+            it.writeText("test")
+        }
+        try {
+            manager.setDownloadedVersion(EngineType.GECKOVIEW, "142.0.20250827004350")
+            assertThat(manager.getEngineDir(EngineType.GECKOVIEW).name)
+                .isNotEqualTo("gecko_engine")
+            assertThat(manager.purgeLegacyGeckoRuntime()).isTrue()
+            listOf(old, oldCache, oldTemplate, oldDownload).forEach {
+                assertThat(it.exists()).isFalse()
+            }
+            assertThat(manager.getDownloadedVersion(EngineType.GECKOVIEW)).isNull()
+            assertThat(project.readText()).isEqualTo("test")
+            val newRuntime = manager.getOmniJaFile(EngineType.GECKOVIEW).apply { writeText("new") }
+            assertThat(manager.purgeLegacyGeckoRuntime()).isTrue()
+            assertThat(newRuntime.exists()).isTrue()
+        } finally {
+            project.delete()
+        }
+    }
+
     private fun clearState() {
         manager.deleteEngineFiles(EngineType.GECKOVIEW)
         context.getSharedPreferences("engine_manager", Context.MODE_PRIVATE)

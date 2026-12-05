@@ -13,7 +13,10 @@ class EngineFileManager(private val context: Context) {
         private const val KEY_VERSION_PREFIX = "engine_version_"
         private const val KEY_DOWNLOAD_TIME_PREFIX = "engine_download_time_"
 
-        private const val GECKO_ENGINE_DIR = "gecko_engine"
+        private const val LEGACY_GECKO_ENGINE_DIR = "gecko_engine"
+        private const val GECKO_ENGINE_DIR = "gecko_engine_" + GeckoEngineDownloader.DEFAULT_VERSION
+        private const val KEY_GECKO_CLEAN_MIGRATION = "gecko_clean_migration_" + GeckoEngineDownloader.DEFAULT_VERSION
+        private val geckoMigrationLock = Any()
 
         const val GECKO_OMNI_JA = "omni.ja"
     }
@@ -28,6 +31,30 @@ class EngineFileManager(private val context: Context) {
             else -> return File(context.filesDir, "engines")
         }
         return File(context.filesDir, dirName).apply { mkdirs() }
+    }
+
+    /**
+     * One-time cleanup of legacy downloaded runtime and reproducible build caches.
+     * Never touches browser profiles, project data, signing keys, or exported APKs.
+     * Do this before downloading the new runtime; a failed cleanup is retried.
+     */
+    fun purgeLegacyGeckoRuntime(): Boolean = synchronized(geckoMigrationLock) {
+        if (prefs.getBoolean(KEY_GECKO_CLEAN_MIGRATION, false)) return@synchronized true
+        val stalePaths = listOf(
+            File(context.filesDir, LEGACY_GECKO_ENGINE_DIR),
+            File(context.filesDir, GECKO_ENGINE_DIR),
+            File(context.cacheDir, "geckoview_temp.aar"),
+            File(context.cacheDir, "shell_templates"),
+            File(context.filesDir, "apk_build_cache")
+        )
+        if (stalePaths.any { it.exists() && (!it.deleteRecursively() || it.exists()) }) {
+            return@synchronized false
+        }
+        prefs.edit()
+            .remove("${KEY_VERSION_PREFIX}GECKOVIEW")
+            .remove("${KEY_DOWNLOAD_TIME_PREFIX}GECKOVIEW")
+            .putBoolean(KEY_GECKO_CLEAN_MIGRATION, true)
+            .commit()
     }
 
     fun getAbiDir(type: EngineType, abi: String): File {
