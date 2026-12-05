@@ -52,7 +52,7 @@ object PreviewSessions {
         val visible = tasks.runningAppProcesses.orEmpty().any {
             it.uid == Process.myUid() && it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
         }
-        check(visible || tasks.appTasks.any { it.taskInfo.baseIntent.data == intent.data }) {
+        check(visible || tasks.appTasks.any { task -> task.taskInfo?.let { it.baseIntent.data == intent.data } == true }) {
             "WebToApp is in the background. Bring it to the front, then call preview again."
         }
         val result = CompletableDeferred<Bundle>()
