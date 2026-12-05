@@ -2657,6 +2657,12 @@ class ApkBuilder(private val context: Context) {
         if (engineType == "GECKOVIEW") {
             val manager = com.webtoapp.core.engine.download.EngineFileManager(context)
             val gecko = com.webtoapp.core.engine.EngineType.GECKOVIEW
+            val requiredVersion = com.webtoapp.core.engine.download.GeckoEngineDownloader.DEFAULT_VERSION
+            check(manager.isEngineDownloaded(gecko, requiredVersion)) {
+                "Download GeckoView $requiredVersion before building the APK; the runtime must match the template."
+            }
+            // Invalidate all pre-migration Gecko incremental exports, including cached unsigned APKs.
+            parts += "geckoRuntimeVersion=$requiredVersion"
             manager.listEngineNativeLibs(gecko).forEach { (abi, files) ->
                 files.forEach { parts += "gecko[$abi/${it.name}]=${libFingerprint(it)}" }
             }

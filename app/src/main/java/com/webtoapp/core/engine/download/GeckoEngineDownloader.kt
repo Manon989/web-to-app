@@ -131,21 +131,27 @@ class GeckoEngineDownloader(
                     _downloadState.value = DownloadState.Downloading(0.85f, "Extracting...")
 
                     val installedVersion = fileManager.getDownloadedVersion(EngineType.GECKOVIEW)
-                    if (
-                        fileManager.isEngineDownloaded(EngineType.GECKOVIEW) &&
-                        installedVersion != candidateVersion
-                    ) {
+                    if (installedVersion != candidateVersion) {
                         AppLogger.i(
                             TAG,
                             "Replacing GeckoView ${installedVersion ?: "unknown"} with $candidateVersion"
                         )
-                        fileManager.deleteEngineFiles(EngineType.GECKOVIEW)
+                        // Also remove incomplete or unversioned downloads and the old omni container.
+                        if (!fileManager.deleteEngineFiles(EngineType.GECKOVIEW)) {
+                            tempAar.delete()
+                            _downloadState.value = DownloadState.Error("Could not remove old GeckoView runtime")
+                            return@withContext false
+                        }
                     }
 
                     val extractSuccess = extractEngineFilesFromAar(tempAar, targetAbi)
                     tempAar.delete()
 
                     if (!extractSuccess) {
+                        // A failed migration must never leave a partially extracted new runtime.
+                        if (installedVersion != candidateVersion) {
+                            fileManager.deleteEngineFiles(EngineType.GECKOVIEW)
+                        }
                         lastError = "Extract failed for version $candidateVersion"
                         AppLogger.w(TAG, lastError!!)
                         continue
