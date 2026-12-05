@@ -1457,6 +1457,10 @@ class ApkBuilder(private val context: Context) {
         val geckoEngineFiles = if (mode == ModifyApkMode.FULL && config.engineType == "GECKOVIEW") {
             val manager = com.webtoapp.core.engine.download.EngineFileManager(context)
             val engineType = com.webtoapp.core.engine.EngineType.GECKOVIEW
+            val requiredVersion = com.webtoapp.core.engine.download.GeckoEngineDownloader.DEFAULT_VERSION
+            check(manager.isEngineDownloaded(engineType, requiredVersion)) {
+                "Download GeckoView $requiredVersion before building the APK; the runtime must match the template."
+            }
             GeckoRuntimeFiles(
                 nativeLibs = manager.listEngineNativeLibs(engineType),
                 omniJa = manager.getOmniJaFile(engineType)

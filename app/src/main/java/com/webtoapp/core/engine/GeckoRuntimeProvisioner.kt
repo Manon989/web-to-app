@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.util.Log
 import com.webtoapp.core.engine.download.EngineFileManager
+import com.webtoapp.core.engine.download.GeckoEngineDownloader
 import dalvik.system.BaseDexClassLoader
 import dalvik.system.PathClassLoader
 import java.io.File
@@ -136,6 +137,10 @@ object GeckoRuntimeProvisioner {
             context
         } catch (_: Exception) {
             val fileManager = EngineFileManager(context)
+            if (!fileManager.isEngineDownloaded(EngineType.GECKOVIEW, GeckoEngineDownloader.DEFAULT_VERSION)) {
+                logW("Matching GeckoView runtime not downloaded")
+                return context
+            }
             val omniJa = fileManager.getOmniJaFile(EngineType.GECKOVIEW)
             val container = ensureOmniContainer(omniJa, File(context.applicationInfo.sourceDir))
             if (container != null) {
@@ -210,7 +215,7 @@ object GeckoRuntimeProvisioner {
 
     private fun resolveAbiLibDir(context: Context): File? {
         val fileManager = EngineFileManager(context)
-        if (!fileManager.isEngineDownloaded(EngineType.GECKOVIEW)) return null
+        if (!fileManager.isEngineDownloaded(EngineType.GECKOVIEW, GeckoEngineDownloader.DEFAULT_VERSION)) return null
         val libRoot = File(fileManager.getEngineDir(EngineType.GECKOVIEW), "lib")
         for (abi in Build.SUPPORTED_ABIS) {
             val dir = File(libRoot, abi)
