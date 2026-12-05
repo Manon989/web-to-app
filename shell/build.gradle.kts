@@ -44,7 +44,7 @@ android {
 
     defaultConfig {
         applicationId = "com.webtoapp"
-        minSdk = if (isFdroidBuild) 23 else 26
+        minSdk = if (isFdroidBuild) 23 else 26 // GeckoView 161 requires API 26.
 
         targetSdk = 35
         versionCode = 92
