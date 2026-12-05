@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   check:
-    if: github.ref != 'refs/heads/gecko-statusbar-fix'
+    if: github.ref != 'refs/heads/gecko-statusbar-zoom85'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -75,7 +75,7 @@ jobs:
             :shell:processReleaseManifest
 
   package-apks:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gecko-statusbar-fix')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gecko-statusbar-zoom85')
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
