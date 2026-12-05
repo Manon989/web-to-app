@@ -132,10 +132,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"
-    }
 
     buildFeatures {
         compose = true
@@ -580,4 +576,12 @@ dependencies {
     implementation("org.chromium.net:cronet-embedded:143.7445.0")
 
     implementation("androidx.media:media:1.7.0")
+}
+
+// Kotlin 2.4 compiler configuration; preserve JVM target and opt-ins.
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3Api")
+    }
 }
